@@ -1,6 +1,6 @@
 "use client";
 
-import { Settings } from "lucide-react";
+import { SlidersHorizontal } from "lucide-react";
 import { useAppearance } from "@/components/appearance/appearance-provider";
 import { Button } from "@/components/ui/button";
 
@@ -8,26 +8,25 @@ export function SettingsLauncher() {
   const { openSettings, isOpen, isAtLaunchDefaults } = useAppearance();
 
   return (
-    <div className="fixed bottom-5 right-5 z-40">
-      <Button
-        type="button"
-        variant="outline"
-        size="icon"
-        onClick={openSettings}
-        aria-label="Open appearance and display settings"
-        aria-haspopup="dialog"
-        aria-expanded={isOpen}
-        title="Appearance & display settings (Ctrl+,)"
-        className="relative h-11 w-11 rounded-xl border bg-card/95 text-foreground shadow-lg backdrop-blur-sm transition-transform hover:scale-105 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 motion-reduce:transition-none motion-reduce:hover:scale-100"
-      >
-        <Settings className="h-5 w-5" aria-hidden="true" />
-        {!isAtLaunchDefaults && (
-          <span
-            aria-hidden="true"
-            className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-primary"
-          />
-        )}
-      </Button>
-    </div>
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      onClick={openSettings}
+      aria-label="Open appearance and display settings"
+      aria-haspopup="dialog"
+      aria-expanded={isOpen}
+      title="Appearance & display settings (Ctrl+,)"
+      className="relative h-8 gap-1.5 rounded-lg border border-border/70 bg-card/60 px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+    >
+      <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+      <span className="hidden sm:inline">Appearance</span>
+      {!isAtLaunchDefaults && (
+        <span
+          aria-hidden="true"
+          className="h-1.5 w-1.5 rounded-full bg-primary"
+        />
+      )}
+    </Button>
   );
 }

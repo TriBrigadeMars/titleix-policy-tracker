@@ -2,9 +2,11 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { Card } from "@astryxdesign/core/Card";
+import { Heading } from "@astryxdesign/core/Heading";
+import { Badge } from "@astryxdesign/core/Badge";
 import { JurisdictionSelector } from "@/components/jurisdiction-selector";
 import { ComparisonMatrix } from "@/components/comparison-matrix";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PublicDataFreshness } from "@/components/public-data-freshness";
 import type { PublicFreshness } from "@/lib/queries";
 import type { CellNote, Instrument, IssueTag, Jurisdiction } from "@/types";
@@ -51,45 +53,57 @@ export function Dashboard({
     .filter((j): j is Jurisdiction => j != null);
 
   return (
-    <main id="main-content" tabIndex={-1} className="container mx-auto py-8 px-4 pb-20">
-      <h1 className="text-3xl font-bold mb-2">Title IX Policy Tracker</h1>
-      <p className="text-muted-foreground mb-8">
-        Compare proposed and passed laws impacting Title IX across
-        jurisdictions.
-      </p>
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="mx-auto max-w-[1440px] px-4 py-6 pb-16 sm:px-6 space-y-5"
+    >
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="space-y-1">
+          <Heading level={1}>Jurisdiction Comparison</Heading>
+          <p className="paragraph-text text-sm text-muted-foreground">
+            Compare proposed and effective Title IX policies side-by-side across jurisdictions.
+          </p>
+        </div>
 
-      <Card className="mb-8">
-        <CardHeader>
-          <CardTitle>
-            <h2>Select Jurisdictions to Compare</h2>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge
+            variant="neutral"
+            label={`${selectedJurisdictions.length} ${selectedJurisdictions.length === 1 ? "jurisdiction" : "jurisdictions"}`}
+          />
+          <Badge
+            variant="neutral"
+            label={`${issueTags.length} ${issueTags.length === 1 ? "policy area" : "policy areas"}`}
+          />
+          <Badge
+            variant="blue"
+            label={`${instruments.length} ${instruments.length === 1 ? "instrument" : "instruments"}`}
+          />
+        </div>
+      </div>
+
+      <Card padding={4}>
+        <div className="space-y-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Compare Jurisdictions
+          </h2>
           <JurisdictionSelector
             jurisdictions={jurisdictions}
             selected={selected}
             onChange={onChange}
           />
-        </CardContent>
+        </div>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            <h2>Comparison Matrix</h2>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <ComparisonMatrix
-            jurisdictions={selectedJurisdictions}
-            issueTags={issueTags}
-            instruments={instruments}
-            cellNotes={cellNotes}
-            canEdit={canEdit}
-          />
-          <PublicDataFreshness freshness={freshness} />
-        </CardContent>
-      </Card>
+      <ComparisonMatrix
+        jurisdictions={selectedJurisdictions}
+        issueTags={issueTags}
+        instruments={instruments}
+        cellNotes={cellNotes}
+        canEdit={canEdit}
+      />
+
+      <PublicDataFreshness freshness={freshness} />
     </main>
   );
 }

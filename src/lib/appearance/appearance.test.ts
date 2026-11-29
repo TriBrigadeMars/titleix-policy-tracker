@@ -9,6 +9,7 @@ import {
 import {
   buildFontStack,
   deduplicateAndSortFonts,
+  GOOGLE_SANS_FONT_STACK,
   quoteFontFamily,
   SYSTEM_UI_FONT_STACK,
 } from "./fonts";
@@ -171,12 +172,45 @@ describe("DOM applier and boot script", () => {
 
     expect(mode).toBe("dark");
     expect(classes.has("dark")).toBe(true);
+    expect(mockRoot.dataset.theme).toBe("dark");
+    expect(mockRoot.dataset.astryxTheme).toBe("neutral");
     expect(mockRoot.dataset.themeId).toBe("solarized-dark");
     expect(props.get("--menu-opacity")).toBe("80%");
     expect(props.get("--font-app-ui")).toContain('"Segoe UI"');
+    expect(props.get("--font-family-body")).toContain('"Segoe UI"');
+    expect(props.get("--font-family-heading")).toContain('"Segoe UI"');
     expect(props.get("--font-paragraph")).toContain("Georgia");
+    expect(props.get("--color-background-body")).toBe("#002B36");
+    expect(props.get("--color-text-primary")).toBeTruthy();
 
     const script = buildBootInitScript();
     expect(() => new Function(script)).not.toThrow();
+  });
+
+  it("defaults to Google Sans and syncs Astryx tokens when appFont is empty", () => {
+    const props = new Map<string, string>();
+    const classes = new Set<string>();
+    const mockRoot = {
+      classList: {
+        toggle: (cls: string, force?: boolean) => {
+          if (force) classes.add(cls);
+          else classes.delete(cls);
+          return classes.has(cls);
+        },
+      },
+      style: {
+        colorScheme: "",
+        setProperty: (k: string, v: string) => props.set(k, v),
+      },
+      dataset: {} as DOMStringMap,
+    } as unknown as HTMLElement;
+
+    const mode = applyAppearanceToDocument(mockRoot, DEFAULT_APPEARANCE_SETTINGS, false);
+    expect(mode).toBe("light");
+    expect(mockRoot.dataset.theme).toBe("light");
+    expect(props.get("--font-app-ui")).toBe(GOOGLE_SANS_FONT_STACK);
+    expect(props.get("--font-family-body")).toBe(GOOGLE_SANS_FONT_STACK);
+    expect(props.get("--font-family-heading")).toBe(GOOGLE_SANS_FONT_STACK);
+    expect(props.get("--color-background-body")).toBe("#FFFFFF");
   });
 });

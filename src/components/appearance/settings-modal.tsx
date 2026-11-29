@@ -199,7 +199,7 @@ export function SettingsModal() {
                       Typography
                     </h3>
                     <p className="text-xs text-muted-foreground">
-                      Launches using your computer&apos;s system font. Override UI chrome and paragraph reading fonts independently.
+                      Launches using Google Sans. Override UI chrome and paragraph reading fonts independently.
                     </p>
                   </div>
 
@@ -209,7 +209,7 @@ export function SettingsModal() {
                       label="App default font"
                       description="Applied to navigation, headings, tables, buttons, and interface labels."
                       value={draftSettings.appFont}
-                      defaultLabel="System Default (OS Font)"
+                      defaultLabel="Google Sans (Default)"
                       installedFonts={installedFonts}
                       fontLoadStatus={fontLoadStatus}
                       onRequestLocalFonts={triggerBrowserFontAccess}

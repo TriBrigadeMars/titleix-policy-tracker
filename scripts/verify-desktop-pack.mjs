@@ -310,6 +310,31 @@ if (missingLocalFiles.length > 0) {
   ok(`local bundle present (${REQUIRED_LOCAL_BUNDLE_FILES.length} required files)`);
 }
 
+const staticCssDir = path.join(LOCAL_BUNDLE_DIR, ".next", "static", "css");
+const staticChunksDir = path.join(LOCAL_BUNDLE_DIR, ".next", "static", "chunks");
+const cssAssets = fs.existsSync(staticCssDir)
+  ? fs.readdirSync(staticCssDir).filter((f) => f.endsWith(".css"))
+  : [];
+const chunkAssets = fs.existsSync(staticChunksDir)
+  ? fs.readdirSync(staticChunksDir)
+  : [];
+
+if (cssAssets.length === 0) {
+  fail(
+    `local bundle missing compiled CSS assets in ${path.join("resources", "local-bundle", ".next", "static", "css")}`,
+  );
+} else {
+  ok(`local bundle static CSS present (${cssAssets.length} stylesheet${cssAssets.length === 1 ? "" : "s"})`);
+}
+
+if (chunkAssets.length === 0) {
+  fail(
+    `local bundle missing client JS chunks in ${path.join("resources", "local-bundle", ".next", "static", "chunks")}`,
+  );
+} else {
+  ok(`local bundle static JS chunks present (${chunkAssets.length} entries)`);
+}
+
 if (process.exitCode) {
   console.error("\nDesktop packaging contract FAILED.");
 } else {

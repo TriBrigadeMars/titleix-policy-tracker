@@ -2,6 +2,9 @@ import type { Config } from "tailwindcss";
 
 const config: Config = {
   darkMode: ["class"],
+  corePlugins: {
+    preflight: false,
+  },
   content: [
     "./src/pages/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/components/**/*.{js,ts,jsx,tsx,mdx}",
@@ -10,9 +13,27 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ["var(--font-app-ui)", "system-ui", "sans-serif"],
-        paragraph: ["var(--font-paragraph)", "var(--font-app-ui)", "system-ui", "sans-serif"],
-        mono: ["var(--font-geist-mono)", "ui-monospace", "Consolas", "monospace"],
+        sans: [
+          "var(--font-app-ui)",
+          "var(--font-google-sans)",
+          '"Google Sans"',
+          "system-ui",
+          "sans-serif",
+        ],
+        paragraph: [
+          "var(--font-paragraph)",
+          "var(--font-app-ui)",
+          "var(--font-google-sans)",
+          '"Google Sans"',
+          "system-ui",
+          "sans-serif",
+        ],
+        mono: [
+          "var(--font-google-sans-code)",
+          "ui-monospace",
+          "Consolas",
+          "monospace",
+        ],
       },
       colors: {
         border: "hsl(var(--border))",

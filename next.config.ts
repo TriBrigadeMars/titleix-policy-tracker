@@ -26,6 +26,9 @@ const nextConfig: NextConfig = {
   },
   output: "standalone",
   serverExternalPackages: ["@electric-sql/pglite", "pglite-prisma-adapter"],
+  experimental: {
+    optimizePackageImports: ["@astryxdesign/core"],
+  },
 };
 
 export default nextConfig;

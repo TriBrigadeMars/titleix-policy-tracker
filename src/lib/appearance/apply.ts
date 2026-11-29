@@ -1,4 +1,4 @@
-import { buildFontStack, SYSTEM_UI_FONT_STACK } from "./fonts";
+import { buildFontStack, GOOGLE_SANS_FONT_STACK } from "./fonts";
 import { hexToHslChannels, mixHexColors, resolveActiveTheme } from "./palettes";
 import {
   APPEARANCE_STORAGE_KEY,
@@ -100,6 +100,8 @@ export function applyAppearanceToDocument(
 
   root.classList.toggle("dark", isDark);
   root.style.colorScheme = mode;
+  root.dataset.theme = mode;
+  root.dataset.astryxTheme = "neutral";
   root.dataset.themeMode = mode;
 
   const theme = resolveActiveTheme(settings, mode);
@@ -110,6 +112,23 @@ export function applyAppearanceToDocument(
     root.style.setProperty(cssVar, hexToHslChannels(adjusted[tokenKey]));
   }
 
+  // Sync Astryx CSS custom properties with the active palette & contrast
+  root.style.setProperty("--color-background-body", adjusted.background);
+  root.style.setProperty("--color-background-surface", adjusted.card);
+  root.style.setProperty("--color-background-card", adjusted.card);
+  root.style.setProperty("--color-background-popover", adjusted.popover);
+  root.style.setProperty("--color-background-muted", adjusted.muted);
+  root.style.setProperty("--color-text-primary", adjusted.foreground);
+  root.style.setProperty("--color-text-secondary", adjusted.mutedForeground);
+  root.style.setProperty("--color-accent", adjusted.primary);
+  root.style.setProperty("--color-on-accent", adjusted.primaryForeground);
+  root.style.setProperty("--color-text-accent", adjusted.primary);
+  root.style.setProperty("--color-icon-accent", adjusted.primary);
+  root.style.setProperty("--color-icon-primary", adjusted.foreground);
+  root.style.setProperty("--color-icon-secondary", adjusted.mutedForeground);
+  root.style.setProperty("--color-border", adjusted.border);
+  root.style.setProperty("--color-border-emphasized", adjusted.input);
+
   const contrast = Math.min(MAX_CONTRAST, Math.max(MIN_CONTRAST, settings.contrast || DEFAULT_CONTRAST));
   root.style.setProperty("--appearance-contrast", `${contrast}%`);
   root.style.setProperty("--appearance-contrast-base", `${Math.min(contrast, 100)}%`);
@@ -119,8 +138,14 @@ export function applyAppearanceToDocument(
   root.style.setProperty("--menu-opacity", `${opacity}%`);
   root.style.setProperty("--menu-blur", `${computeMenuBlurPx(opacity)}px`);
 
-  const appFontStack = buildFontStack(settings.appFont, SYSTEM_UI_FONT_STACK);
+  const appFontStack = buildFontStack(settings.appFont, GOOGLE_SANS_FONT_STACK);
   root.style.setProperty("--font-app-ui", appFontStack);
+  root.style.setProperty("--font-family-body", appFontStack);
+  root.style.setProperty("--font-family-heading", appFontStack);
+  root.style.setProperty(
+    "--font-family-code",
+    'var(--font-google-sans-code), ui-monospace, Consolas, monospace'
+  );
 
   const paragraphFontStack = settings.paragraphFont.trim()
     ? buildFontStack(settings.paragraphFont, "var(--font-app-ui)")
@@ -132,8 +157,8 @@ export function applyAppearanceToDocument(
 
 /**
  * Compact zero-flicker boot script executed synchronously in <head> before first paint.
- * Sets dark class, colorScheme, opacity, and font variables from localStorage.
+ * Sets dark class, colorScheme, Astryx theme attributes, opacity, and font variables from localStorage.
  */
 export function buildBootInitScript(): string {
-  return `(function(){try{var raw=localStorage.getItem(${JSON.stringify(APPEARANCE_STORAGE_KEY)});var s=raw?JSON.parse(raw):null;var scheme=(s&&s.colorScheme)||"system";var prefersDark=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;var isDark=scheme==="dark"||(scheme==="system"&&prefersDark);var root=document.documentElement;root.classList.toggle("dark",isDark);root.style.colorScheme=isDark?"dark":"light";if(s&&typeof s.menuOpacity==="number"){var op=Math.min(100,Math.max(60,Math.round(s.menuOpacity)));root.style.setProperty("--menu-opacity",op+"%");root.style.setProperty("--menu-blur",(op>=100?0:Math.round(((100-op)/40)*12+4))+"px");}if(s&&typeof s.appFont==="string"&&s.appFont.trim()){var f=s.appFont.trim().replace(/"/g,"");root.style.setProperty("--font-app-ui",'"'+f+'", '+${JSON.stringify(SYSTEM_UI_FONT_STACK)});}if(s&&typeof s.paragraphFont==="string"&&s.paragraphFont.trim()){var pf=s.paragraphFont.trim().replace(/"/g,"");root.style.setProperty("--font-paragraph",'"'+pf+'", var(--font-app-ui)');}}catch(e){}})();`;
+  return `(function(){try{var raw=localStorage.getItem(${JSON.stringify(APPEARANCE_STORAGE_KEY)});var s=raw?JSON.parse(raw):null;var scheme=(s&&s.colorScheme)||"system";var prefersDark=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;var isDark=scheme==="dark"||(scheme==="system"&&prefersDark);var mode=isDark?"dark":"light";var root=document.documentElement;root.classList.toggle("dark",isDark);root.style.colorScheme=mode;root.dataset.theme=mode;root.dataset.astryxTheme="neutral";if(s&&typeof s.menuOpacity==="number"){var op=Math.min(100,Math.max(60,Math.round(s.menuOpacity)));root.style.setProperty("--menu-opacity",op+"%");root.style.setProperty("--menu-blur",(op>=100?0:Math.round(((100-op)/40)*12+4))+"px");}if(s&&typeof s.appFont==="string"&&s.appFont.trim()){var f=s.appFont.trim().replace(/"/g,"");var stack='"'+f+'", '+${JSON.stringify(GOOGLE_SANS_FONT_STACK)};root.style.setProperty("--font-app-ui",stack);root.style.setProperty("--font-family-body",stack);root.style.setProperty("--font-family-heading",stack);}if(s&&typeof s.paragraphFont==="string"&&s.paragraphFont.trim()){var pf=s.paragraphFont.trim().replace(/"/g,"");root.style.setProperty("--font-paragraph",'"'+pf+'", var(--font-app-ui)');}}catch(e){}})();`;
 }
