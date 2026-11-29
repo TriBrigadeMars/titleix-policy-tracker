@@ -50,21 +50,37 @@
   }
   #retry:hover { background: #2ea043; }
   #retry:active { background: #1a7f37; }
+  #retry:focus-visible {
+    outline: 2px solid #58a6ff;
+    outline-offset: 2px;
+  }
   #error-detail {
     margin-top: 1.25rem;
     font-size: 0.8rem;
-    color: #484f58;
+    color: #9ea7b3;
+  }
+  main {
+    width: 100%;
+    display: flex;
+    justify-content: center;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      transition: none;
+    }
   }
 </style>
 </head>
 <body>
+<main>
 <div class="container">
-  <div class="icon">&#9888;</div>
+  <div class="icon" aria-hidden="true">&#9888;</div>
   <h1>Unable to Connect</h1>
   <p>Check your internet connection and try again.</p>
-  <button id="retry">Try Again</button>
+  <button id="retry" type="button">Try Again</button>
   <div id="error-detail"></div>
 </div>
+</main>
 <script>
   var params = new URLSearchParams(window.location.search);
   var hash = window.location.hash ? window.location.hash.substring(1) : '';

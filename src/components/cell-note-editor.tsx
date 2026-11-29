@@ -142,13 +142,20 @@ export function CellNoteEditor({
             rows={8}
             maxLength={CELL_NOTE_MAX_LENGTH}
             disabled={busy}
+            aria-invalid={Boolean(error)}
+            aria-describedby={error ? "cell-note-count cell-note-error" : "cell-note-count"}
+            className="paragraph-text"
             placeholder="What does this jurisdiction's law say on this issue?"
           />
-          <div className="text-right text-xs text-muted-foreground">
+          <div id="cell-note-count" className="text-right text-xs text-muted-foreground">
             {body.length} / {CELL_NOTE_MAX_LENGTH}
           </div>
 
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          {error && (
+            <p id="cell-note-error" role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
 
           {existing && (
             <p className="text-xs text-muted-foreground">

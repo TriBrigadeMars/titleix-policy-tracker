@@ -77,22 +77,23 @@ const GRID_ROWS = 8;
  * through warm amber to red (high count).
  */
 function heatColor(count: number, maxCount: number): string {
-  if (count === 0) return "hsl(220, 10%, 94%)";
+  if (count === 0) return "hsl(var(--muted))";
   // Normalize to 0..1, clamped
   const t = Math.min(count / Math.max(maxCount, 1), 1);
-  // Hue: 45 (amber) → 0 (red) as intensity increases
-  const hue = 45 - t * 45;
-  // Saturation: 55% → 85%
-  const sat = 55 + t * 30;
-  // Lightness: 75% → 45%
-  const light = 75 - t * 30;
+  // Hue: 42 (amber) -> 2 (crimson) as intensity increases
+  const hue = 42 - t * 40;
+  // Saturation: 65% -> 82%
+  const sat = 65 + t * 17;
+  // Lightness: 76% -> 40% (high contrast steps)
+  const light = 76 - t * 36;
   return `hsl(${hue}, ${sat}%, ${light}%)`;
 }
 
 function tileTextColor(count: number, maxCount: number): string {
-  if (count === 0) return "hsl(220, 10%, 40%)";
+  if (count === 0) return "hsl(var(--foreground))";
   const t = Math.min(count / Math.max(maxCount, 1), 1);
-  return t > 0.5 ? "hsl(0, 0%, 100%)" : "hsl(0, 0%, 15%)";
+  // Switch to white only once background lightness drops below 46% (t > 0.83)
+  return t > 0.83 ? "hsl(0, 0%, 100%)" : "hsl(0, 0%, 10%)";
 }
 
 interface StateTileProps {
@@ -116,7 +117,8 @@ function StateTile({ summary, maxCount, onHover }: StateTileProps) {
   return (
     <Link
       href={compareUrl}
-      className="group block"
+      aria-label={`${summary.jurisdiction.name} (${summary.jurisdiction.code}): ${summary.relevantCount} relevant instrument${summary.relevantCount === 1 ? "" : "s"}. Compare with federal policy.`}
+      className="group block rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       style={{
         gridRow: pos.row + 1,
         gridColumn: pos.col + 1,
@@ -129,10 +131,11 @@ function StateTile({ summary, maxCount, onHover }: StateTileProps) {
       <div
         className={`
           relative flex flex-col items-center justify-center
-          rounded-md aspect-square p-1
-          transition-all duration-200 ease-out
+          rounded-md aspect-square p-1 border border-border/50
+          transition-all duration-200 ease-out motion-reduce:transition-none motion-reduce:transform-none
           group-hover:scale-110 group-hover:shadow-lg group-hover:z-10
-          ${isFederal ? "ring-2 ring-primary/50" : ""}
+          group-focus-visible:scale-105 group-focus-visible:shadow-lg
+          ${isFederal ? "ring-2 ring-primary/60" : ""}
         `}
         style={{ backgroundColor: bg, color: fg }}
       >
@@ -140,7 +143,7 @@ function StateTile({ summary, maxCount, onHover }: StateTileProps) {
           {summary.jurisdiction.code}
         </span>
         {summary.relevantCount > 0 && (
-          <span className="text-[10px] leading-none mt-0.5 opacity-80">
+          <span className="text-[10px] font-medium leading-none mt-0.5">
             {summary.relevantCount}
           </span>
         )}
@@ -156,32 +159,32 @@ interface TooltipPanelProps {
 function TooltipPanel({ summary }: TooltipPanelProps) {
   if (!summary) {
     return (
-      <div className="text-sm text-muted-foreground italic">
-        Hover over a state to see details
+      <div className="text-sm text-muted-foreground italic" aria-live="polite">
+        Hover or focus a state to see details
       </div>
     );
   }
 
   return (
-    <div className="space-y-1">
+    <div className="space-y-1" aria-live="polite">
       <div className="font-semibold text-sm">
         {summary.jurisdiction.name}
         {summary.jurisdiction.level === "FEDERAL" && (
           <span className="ml-2 text-xs text-muted-foreground">(Federal)</span>
         )}
       </div>
-      <div className="grid grid-cols-2 gap-x-6 gap-y-0.5 text-sm">
-        <div className="text-muted-foreground">Relevant instruments</div>
-        <div className="font-medium">{summary.relevantCount}</div>
-        <div className="text-muted-foreground">Pending (proposed)</div>
-        <div className="font-medium">{summary.pendingCount}</div>
-        <div className="text-muted-foreground">Issue areas covered</div>
-                <div className="font-medium">
-                  {summary.issueTagCount} of {summary.totalIssueTags}
-                </div>
-        <div className="text-muted-foreground">Editor notes</div>
-        <div className="font-medium">{summary.cellNoteCount}</div>
-      </div>
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-0.5 text-sm">
+        <dt className="text-muted-foreground">Relevant instruments</dt>
+        <dd className="font-medium">{summary.relevantCount}</dd>
+        <dt className="text-muted-foreground">Pending (proposed)</dt>
+        <dd className="font-medium">{summary.pendingCount}</dd>
+        <dt className="text-muted-foreground">Issue areas covered</dt>
+        <dd className="font-medium">
+          {summary.issueTagCount} of {summary.totalIssueTags}
+        </dd>
+        <dt className="text-muted-foreground">Editor notes</dt>
+        <dd className="font-medium">{summary.cellNoteCount}</dd>
+      </dl>
     </div>
   );
 }
@@ -234,7 +237,7 @@ export function StateHeatmap({
   );
 
   return (
-    <main className="container mx-auto py-8 px-4">
+    <main id="main-content" tabIndex={-1} className="container mx-auto py-8 px-4 pb-20">
       <h1 className="text-3xl font-bold mb-2">National Heatmap</h1>
       <p className="text-muted-foreground mb-8">
         Title IX legislative activity across all 50 states and the federal
@@ -245,6 +248,8 @@ export function StateHeatmap({
         <Card>
           <CardContent className="pt-6">
             <div
+              role="region"
+              aria-label="United States Title IX legislative activity tile map"
               className="grid gap-1 mx-auto"
               style={{
                 gridTemplateColumns: `repeat(${GRID_COLS}, minmax(0, 1fr))`,
@@ -270,7 +275,9 @@ export function StateHeatmap({
 
         <Card className="h-fit lg:sticky lg:top-20">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base">State Details</CardTitle>
+            <CardTitle className="text-base">
+              <h2>State Details</h2>
+            </CardTitle>
           </CardHeader>
           <CardContent>
             <TooltipPanel summary={hovered} />

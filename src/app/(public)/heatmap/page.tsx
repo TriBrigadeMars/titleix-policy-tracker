@@ -1,4 +1,9 @@
+import type { Metadata } from "next";
 import { auth } from "@/lib/auth";
+
+export const metadata: Metadata = {
+  title: "National Heatmap",
+};
 import { PublicReadOnlyNote } from "@/components/public-readonly-note";
 import { getHeatmapSummaries, getPublicFreshness } from "@/lib/queries";
 import { StateHeatmap } from "@/components/state-heatmap";

@@ -56,17 +56,35 @@
     }
     .status-row {
       display: flex;
-      gap: .85rem;
+      flex-wrap: wrap;
+      gap: .5rem .85rem;
       margin-top: .25rem;
+    }
+    .status-item {
+      display: flex;
+      align-items: center;
+      gap: .35rem;
+      font-size: .82rem;
+    }
+    .status-name {
+      color: #374151;
+      font-weight: 600;
     }
     .key-status {
       font-size: .82rem;
-      color: #6b7280;
+      color: #4b5563;
       min-width: 80px;
-      text-align: center;
+      text-align: left;
     }
-    .key-status.fully-ok { color: #16a34a; }
-    .key-status.not-configured { color: #9ca3af; }
+    .key-status.fully-ok { color: #15803d; }
+    .key-status.not-configured { color: #4b5563; }
+    .save-status {
+      font-size: .88rem;
+      min-height: 1.25em;
+      color: #374151;
+    }
+    .save-status.error { color: #b91c1c; }
+    .save-status.success { color: #15803d; }
     button {
       padding: .5rem 1.15rem;
       border: none;
@@ -74,6 +92,11 @@
       font-weight: 600;
       cursor: pointer;
       font-size: .95rem;
+    }
+    input:focus-visible,
+    button:focus-visible {
+      outline: 2px solid #1d4ed8;
+      outline-offset: 2px;
     }
     .btn-primary {
       background: #2563eb;
@@ -89,8 +112,8 @@
 </head>
 <body>
   <div class="modal-overlay" id="overlay">
-    <div class="modal" role="dialog" aria-modal="true" id="modal">
-      <h1>Configure API Keys</h1>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="dialog-title" id="modal">
+      <h1 id="dialog-title">Configure API Keys</h1>
       <form id="keyForm">
         <label>
           CONGRESS_GOV_API_KEY
@@ -109,63 +132,104 @@
           <input type="text" name="LEGISCAN_SESSION_ID" placeholder="Session ID" autocomplete="off">
         </label>
       </form>
-      <div class="status-row" id="statusRows"></div>
+      <div class="status-row" id="statusRows" aria-label="Configured key status">
+        <div class="status-item">
+          <span class="status-name">CONGRESS_GOV_API_KEY:</span>
+          <span id="CONGRESS_GOV_API_KEY" class="key-status">Checking...</span>
+        </div>
+        <div class="status-item">
+          <span class="status-name">OPEN_STATES_API_KEY:</span>
+          <span id="OPEN_STATES_API_KEY" class="key-status">Checking...</span>
+        </div>
+        <div class="status-item">
+          <span class="status-name">LEGISCAN_API_KEY:</span>
+          <span id="LEGISCAN_API_KEY" class="key-status">Checking...</span>
+        </div>
+        <div class="status-item">
+          <span class="status-name">LEGISCAN_SESSION_ID:</span>
+          <span id="LEGISCAN_SESSION_ID" class="key-status">Checking...</span>
+        </div>
+      </div>
+      <div id="saveStatus" class="save-status" role="status" aria-live="polite"></div>
       <div style="margin-top: .5rem; display: flex; justify-content: space-between;">
-        <button class="btn-secondary" id="cancelBtn">Cancel</button>
-        <button class="btn-primary" id="saveBtn">Save &amp; Restart Local Server</button>
+        <button type="button" class="btn-secondary" id="cancelBtn">Cancel</button>
+        <button type="button" class="btn-primary" id="saveBtn">Save &amp; Restart Local Server</button>
       </div>
     </div>
   </div>
 
   <script>
-    const form = document.getElementById(keyForm);
-    const overlay = document.getElementById(overlay);
+    const form = document.getElementById("keyForm");
+    const overlay = document.getElementById("overlay");
+    const saveBtn = document.getElementById("saveBtn");
+    const cancelBtn = document.getElementById("cancelBtn");
+    const saveStatus = document.getElementById("saveStatus");
+
+    function setSaveStatus(message, kind) {
+      saveStatus.textContent = message;
+      saveStatus.className = kind ? `save-status ${kind}` : "save-status";
+    }
+
+    function closeDialog() {
+      overlay.style.display = "none";
+    }
 
     function renderStatus(status) {
-      for (const key in Object.keys(status)) {
+      if (!status || typeof status !== "object") return;
+      for (const key of Object.keys(status)) {
         const el = document.getElementById(key);
         if (!el) continue;
-        el.textContent = status[key] ? Configured : Not set;
+        el.textContent = status[key] ? "Configured" : "Not set";
         el.className = status[key]
-          ? key-status fully-ok
-          : key-status not-configured;
+          ? "key-status fully-ok"
+          : "key-status not-configured";
       }
     }
 
-    form.addEventListener(submit, async (e) => {
-      e.preventDefault();
+    async function handleSave() {
+      setSaveStatus("", "");
       const data = {};
-      new FormData(form).forEach((entry, name) => { data[name] = entry; });
+      new FormData(form).forEach((entry, name) => {
+        if (typeof entry === "string") {
+          data[name] = entry;
+        }
+      });
       const updates = Object.fromEntries(
         Object.entries(data).filter(([, v]) => v.trim().length > 0)
       );
 
       try {
         const response = await window.apiKeysBridge.saveKeys(updates);
-        if (response.ok) {
-          overlay.style.display = none;
+        if (response && response.ok) {
+          setSaveStatus("API keys saved.", "success");
+          closeDialog();
         } else {
-          alert(Failed to save:  + (response.error || unknown error));
+          const msg = (response && response.error) || "unknown error";
+          setSaveStatus("Failed to save: " + msg, "error");
         }
       } catch (err) {
         console.error(err);
-        alert(Error:  + err);
+        setSaveStatus("Error: " + (err instanceof Error ? err.message : String(err)), "error");
       }
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await handleSave();
     });
 
-    document.getElementById(saveBtn).addEventListener(click, async () => {
-      try {
-        const response = await window.apiKeysBridge.saveKeys({});
-        if (response.ok) overlay.style.display = none;
-        else alert(Failed to save:  + (response.error || unknown));
-      } catch (err) {
-        console.error(err);
-        alert(Error:  + err);
-      }
+    saveBtn.addEventListener("click", async () => {
+      await handleSave();
     });
 
-    document.getElementById(cancelBtn).addEventListener(click, () => {
-      overlay.style.display = none;
+    cancelBtn.addEventListener("click", () => {
+      closeDialog();
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && overlay.style.display !== "none") {
+        closeDialog();
+      }
     });
 
     // Poll status from the main window after modal is shown
@@ -175,7 +239,8 @@
           const status = await window.apiKeysBridge.getStatus();
           renderStatus(status);
         } catch (e) {
-          console.error(getStatus failed:, e);
+          console.error("getStatus failed:", e);
+          setSaveStatus("Unable to load current API key status.", "error");
         }
       };
       loadStatus();

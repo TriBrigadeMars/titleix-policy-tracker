@@ -46,7 +46,7 @@ export function MatrixCell({
       <div className="min-w-0 flex-1 space-y-2">
         {note && (
           <div>
-            <div className="text-sm whitespace-pre-wrap">{note.body}</div>
+            <div className="paragraph-text text-sm whitespace-pre-wrap">{note.body}</div>
             <div className="text-xs text-muted-foreground mt-1">
               {note.author?.name ?? "An editor"}
               {note.updatedAt
@@ -98,7 +98,7 @@ export function MatrixCell({
             })
           }
         >
-          <Pencil className="h-3 w-3" />
+          <Pencil className="h-3 w-3" aria-hidden="true" />
         </Button>
       )}
     </div>

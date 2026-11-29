@@ -5,53 +5,108 @@
 @layer base {
   :root {
     --background: 0 0% 100%;
-    --foreground: 0 0% 3.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 0 0% 3.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 0 0% 3.9%;
-    --primary: 0 0% 9%;
-    --primary-foreground: 0 0% 98%;
-    --secondary: 0 0% 96.1%;
-    --secondary-foreground: 0 0% 9%;
-    --muted: 0 0% 96.1%;
-    --muted-foreground: 0 0% 45.1%;
-    --accent: 0 0% 96.1%;
-    --accent-foreground: 0 0% 9%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 0 0% 89.8%;
-    --input: 0 0% 89.8%;
-    --ring: 0 0% 3.9%;
+    --foreground: 0 0% 12.5%;
+    --card: 240 33.3% 98.8%;
+    --card-foreground: 0 0% 12.5%;
+    --popover: 240 33.3% 98.8%;
+    --popover-foreground: 0 0% 12.5%;
+    --primary: 209 100% 40%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 0 0% 91.8%;
+    --secondary-foreground: 0 0% 12.5%;
+    --muted: 220 14.3% 95.3%;
+    --muted-foreground: 0 0% 34.9%;
+    --accent: 210 66.7% 94.1%;
+    --accent-foreground: 209 61.4% 16.3%;
+    --destructive: 0 92.2% 35.3%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 218 8.7% 80.4%;
+    --input: 217 6.3% 58.2%;
+    --ring: 209 100% 40%;
     --radius: 0.5rem;
+
+    --appearance-contrast: 100%;
+    --appearance-contrast-base: 100%;
+    --appearance-contrast-boost: 0%;
+    --menu-opacity: 90%;
+    --menu-blur: 7px;
+    --font-app-ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-paragraph: var(--font-app-ui);
   }
 
   .dark {
-    --background: 0 0% 3.9%;
-    --foreground: 0 0% 98%;
-    --card: 0 0% 3.9%;
-    --card-foreground: 0 0% 98%;
-    --popover: 0 0% 3.9%;
-    --popover-foreground: 0 0% 98%;
-    --primary: 0 0% 98%;
-    --primary-foreground: 0 0% 9%;
-    --secondary: 0 0% 14.9%;
-    --secondary-foreground: 0 0% 98%;
-    --muted: 0 0% 14.9%;
-    --muted-foreground: 0 0% 63.9%;
-    --accent: 0 0% 14.9%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 0 0% 14.9%;
-    --input: 0 0% 14.9%;
-    --ring: 0 0% 83.1%;
+    --background: 210 5.3% 7.5%;
+    --foreground: 190 4.3% 85.5%;
+    --card: 210 3.8% 10.2%;
+    --card-foreground: 190 4.3% 85.5%;
+    --popover: 210 3% 12.9%;
+    --popover-foreground: 190 4.3% 85.5%;
+    --primary: 199 59.3% 39.4%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 200 4% 14.7%;
+    --secondary-foreground: 190 4.3% 85.5%;
+    --muted: 220 4.6% 12.7%;
+    --muted-foreground: 210 2.6% 61.2%;
+    --accent: 201 21.3% 18.8%;
+    --accent-foreground: 200 13.6% 92.5%;
+    --destructive: 7 68.3% 53.5%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 210 3.7% 21.2%;
+    --input: 204 3.7% 26.9%;
+    --ring: 198 53.5% 48%;
   }
 
   * {
     @apply border-border;
   }
+
   body {
     @apply bg-background text-foreground;
+    font-family: var(--font-app-ui);
+  }
+
+  p,
+  .paragraph-text {
+    font-family: var(--font-paragraph);
+  }
+}
+
+.surface-menu-glass {
+  background-color: color-mix(in srgb, hsl(var(--popover)) var(--menu-opacity, 90%), transparent);
+  backdrop-filter: blur(var(--menu-blur, 7px));
+  -webkit-backdrop-filter: blur(var(--menu-blur, 7px));
+}
+
+@supports not (background-color: color-mix(in srgb, red 50%, transparent)) {
+  .surface-menu-glass {
+    background-color: hsl(var(--popover));
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .surface-menu-glass {
+    background-color: hsl(var(--popover));
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px !important;
   }
 }

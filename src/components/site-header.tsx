@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { signOutAction } from "@/app/auth-actions";
+import { PrimaryNavLinks } from "@/components/primary-nav-links";
 import { auth } from "@/lib/auth";
 import { isLocalMode } from "@/lib/local-mode";
 import { hasRole } from "@/lib/roles";
@@ -16,41 +17,13 @@ export async function SiteHeader() {
     <header className="border-b">
       <div className="container mx-auto flex items-center justify-between gap-4 px-4 py-3">
         <div className="flex items-center gap-6">
-          <Link href="/" className="font-semibold text-lg tracking-tight">
+          <Link
+            href="/"
+            className="rounded-sm font-semibold text-lg tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          >
             Title IX Policy Tracker
           </Link>
-          <nav className="flex items-center gap-4 text-sm font-medium">
-            <Link
-              href="/"
-              className="text-muted-foreground hover:text-foreground transition-colors"
-            >
-              Comparison
-            </Link>
-            <Link
-              href="/heatmap"
-              className="text-muted-foreground hover:text-foreground transition-colors"
-            >
-              Heatmap
-            </Link>
-            {/* Only linked when authorized: these routes redirect signed-out
-                visitors to sign-in, so showing them would be misleading. */}
-            {isEditor && (
-              <Link
-                href="/triage"
-                className="text-muted-foreground hover:text-foreground transition-colors"
-              >
-                Triage
-              </Link>
-            )}
-            {isAdmin && (
-              <Link
-                href="/admin"
-                className="text-muted-foreground hover:text-foreground transition-colors"
-              >
-                Admin
-              </Link>
-            )}
-          </nav>
+          <PrimaryNavLinks isEditor={isEditor} isAdmin={isAdmin} />
         </div>
 
         {localMode ? (

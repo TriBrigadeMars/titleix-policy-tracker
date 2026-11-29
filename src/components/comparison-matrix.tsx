@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
@@ -50,7 +51,8 @@ export function ComparisonMatrix({
     const hash = window.location.hash.replace(/^#/, "");
     if (!hash) return;
     const node = document.getElementById(hash);
-    node?.scrollIntoView({ behavior: "smooth", block: "center" });
+    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    node?.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: "center" });
   }, [issueTags, jurisdictions]);
 
   const notesByCell = useMemo(() => {
@@ -125,16 +127,26 @@ export function ComparisonMatrix({
 
   return (
     <>
-      <div className="overflow-x-auto">
+      <div
+        role="region"
+        aria-label="Title IX jurisdiction comparison matrix"
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Scrollable table region must be keyboard-focusable (WCAG 2.1.1)
+        tabIndex={0}
+        className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
+      >
         <Table>
+          <TableCaption className="sr-only">
+            Comparison of Title IX policies and editor notes across selected jurisdictions by issue category.
+          </TableCaption>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-[200px] sticky left-0 bg-background">
+              <TableHead scope="col" className="w-[200px] sticky left-0 bg-background">
                 Issue
               </TableHead>
               {jurisdictions.map((jurisdiction) => (
                 <TableHead
                   key={jurisdiction.id}
+                  scope="col"
                   className="min-w-[200px] text-center"
                 >
                   <div className="font-medium leading-tight">{jurisdiction.name}</div>
@@ -148,14 +160,17 @@ export function ComparisonMatrix({
           <TableBody>
             {issueTags.map((tag) => (
               <TableRow key={tag.id} id={`issue-${tag.slug}`}>
-                <TableCell className="font-medium sticky left-0 bg-background">
+                <th
+                  scope="row"
+                  className="p-2 text-left align-top font-medium sticky left-0 bg-background"
+                >
                   <div>{tag.label}</div>
                   {tag.description && (
-                    <div className="text-xs text-muted-foreground mt-1">
+                    <div className="text-xs font-normal text-muted-foreground mt-1">
                       {tag.description}
                     </div>
                   )}
-                </TableCell>
+                </th>
                 {jurisdictions.map((jurisdiction) => {
                   const key = cellKey(jurisdiction.id, tag.id);
                   const hasRelevantInJurisdiction =
@@ -185,14 +200,17 @@ export function ComparisonMatrix({
             ))}
             {hasUntagged && (
               <TableRow id="issue-untagged" className="bg-muted/20">
-                <TableCell className="font-medium sticky left-0 bg-background">
-                  <div className="font-semibold text-amber-700 dark:text-amber-400">
+                <th
+                  scope="row"
+                  className="p-2 text-left align-top font-medium sticky left-0 bg-background"
+                >
+                  <div className="font-semibold text-amber-700 dark:text-amber-300">
                     Untagged
                   </div>
-                  <div className="text-xs text-muted-foreground mt-1">
+                  <div className="text-xs font-normal text-muted-foreground mt-1">
                     Relevant instruments without an assigned issue tag
                   </div>
-                </TableCell>
+                </th>
                 {jurisdictions.map((jurisdiction) => {
                   const untaggedList =
                     untaggedInstrumentsByJurisdiction.get(jurisdiction.id) ?? [];

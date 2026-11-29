@@ -1,4 +1,9 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+
+export const metadata: Metadata = {
+  title: "Sign In",
+};
 import { signInWithGoogle } from "@/app/auth-actions";
 import { auth } from "@/lib/auth";
 import { isLocalMode } from "@/lib/local-mode";
@@ -36,10 +41,12 @@ export default async function SignInPage({
   const { error } = await searchParams;
 
   return (
-    <main className="flex min-h-screen items-center justify-center p-4">
+    <main id="main-content" tabIndex={-1} className="flex min-h-screen items-center justify-center p-4 pb-20">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle>Sign in</CardTitle>
+          <CardTitle>
+            <h1 className="text-2xl font-bold tracking-tight">Sign in</h1>
+          </CardTitle>
           <CardDescription>
             Title IX Policy Tracker requires an account to view tracking data.
             Sign in with your Google account to continue.
@@ -47,7 +54,10 @@ export default async function SignInPage({
         </CardHeader>
         <CardContent className="space-y-4">
           {error && (
-            <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            <p
+              role="alert"
+              className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            >
               {ERROR_MESSAGES[error] ?? "Sign-in failed. Please try again."}
             </p>
           )}

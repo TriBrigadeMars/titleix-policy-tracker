@@ -1,7 +1,9 @@
+import * as path from "node:path";
 import type { NextConfig } from "next";
 import { buildSecurityHeaders } from "./src/lib/security-headers";
 
 const nextConfig: NextConfig = {
+  outputFileTracingRoot: path.resolve(__dirname),
   async headers() {
     const headers = buildSecurityHeaders({
       production: process.env.NODE_ENV === "production",

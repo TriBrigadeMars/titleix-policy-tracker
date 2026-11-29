@@ -1,4 +1,9 @@
+import type { Metadata } from "next";
 import { auth } from "@/lib/auth";
+
+export const metadata: Metadata = {
+  title: "Comparison Matrix",
+};
 import { Dashboard } from "@/components/dashboard";
 import { PublicReadOnlyNote } from "@/components/public-readonly-note";
 import {

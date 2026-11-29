@@ -51,7 +51,7 @@ export function Dashboard({
     .filter((j): j is Jurisdiction => j != null);
 
   return (
-    <main className="container mx-auto py-8 px-4">
+    <main id="main-content" tabIndex={-1} className="container mx-auto py-8 px-4 pb-20">
       <h1 className="text-3xl font-bold mb-2">Title IX Policy Tracker</h1>
       <p className="text-muted-foreground mb-8">
         Compare proposed and passed laws impacting Title IX across
@@ -60,7 +60,9 @@ export function Dashboard({
 
       <Card className="mb-8">
         <CardHeader>
-          <CardTitle>Select Jurisdictions to Compare</CardTitle>
+          <CardTitle>
+            <h2>Select Jurisdictions to Compare</h2>
+          </CardTitle>
         </CardHeader>
         <CardContent>
           <JurisdictionSelector
@@ -73,7 +75,9 @@ export function Dashboard({
 
       <Card>
         <CardHeader>
-          <CardTitle>Comparison Matrix</CardTitle>
+          <CardTitle>
+            <h2>Comparison Matrix</h2>
+          </CardTitle>
         </CardHeader>
         <CardContent>
           <ComparisonMatrix
