@@ -81,105 +81,75 @@ function createUnconfiguredPrisma(): PrismaClient {
   });
 }
 
-function createPostgresPrisma(): PrismaClient {
-  const realClient = new PrismaClient();
+/**
+ * Build a lazy, guarded Prisma client proxy. Every property access is cached
+ * in `delegateCache` so repeated `prisma.<model>.<method>` lookups allocate
+ * zero new proxies or closures; the underlying client is resolved on every
+ * call (no sticky state).
+ */
+function createGuardedPrisma(
+  getClient: () => Promise<PrismaClient> | PrismaClient
+): PrismaClient {
+  const delegateCache = new Map<PropertyKey, unknown>();
 
   return new Proxy({} as PrismaClient, {
     get(_target, prop) {
       if (prop === "then") return undefined;
 
-      if (prop === "$transaction") {
-        return async (arg: unknown, options?: unknown) => {
-          rejectBatchTransaction(arg);
-          return (
-            realClient.$transaction as unknown as (
-              fn: unknown,
-              opt?: unknown
-            ) => Promise<unknown>
-          )(arg, options);
-        };
+      if (delegateCache.has(prop)) {
+        return delegateCache.get(prop);
       }
 
-      if (
+      let value: unknown;
+      if (prop === "$transaction") {
+        value = async (arg: unknown, options?: unknown) => {
+          rejectBatchTransaction(arg);
+          const client = await getClient();
+          return (client.$transaction as unknown as (
+            fn: unknown,
+            opt?: unknown
+          ) => Promise<unknown>)(arg, options);
+        };
+      } else if (
         prop === "$queryRaw" ||
         prop === "$executeRaw" ||
         prop === "$connect" ||
         prop === "$disconnect"
       ) {
-        return async (...args: unknown[]) => {
-          const fn = Reflect.get(realClient, prop) as (
+        value = async (...args: unknown[]) => {
+          const client = await getClient();
+          const fn = Reflect.get(client, prop) as (
             ...a: unknown[]
           ) => Promise<unknown>;
-          return await fn.apply(realClient, args);
+          return await fn.apply(client, args);
         };
-      }
-
-      return new Proxy(
-        {},
-        {
+      } else {
+        // Model delegate: cache the nested proxy and each method wrapper.
+        const methodCache = new Map<PropertyKey, unknown>();
+        value = new Proxy({}, {
           get(_delTarget, methodProp) {
-            return async (...args: unknown[]) => {
-              const realDel = Reflect.get(realClient, prop) as object;
-              const realFn = Reflect.get(realDel, methodProp) as (
-                ...a: unknown[]
-              ) => Promise<unknown>;
-              return await realFn.apply(realDel, args);
-            };
-          },
-        }
-      );
-    },
-  });
-}
+            if (methodProp === "then") return undefined;
 
-function createEmbeddedPrisma(inMemory: boolean): PrismaClient {
-  return new Proxy({} as PrismaClient, {
-    get(_target, prop) {
-      if (prop === "then") return undefined;
+            if (methodCache.has(methodProp)) {
+              return methodCache.get(methodProp);
+            }
 
-      if (prop === "$transaction") {
-        return async (arg: unknown, options?: unknown) => {
-          rejectBatchTransaction(arg);
-          const embedded = await getEmbeddedPrisma(inMemory);
-          return (
-            embedded.$transaction as unknown as (
-              fn: unknown,
-              opt?: unknown
-            ) => Promise<unknown>
-          )(arg, options);
-        };
-      }
-
-      if (
-        prop === "$queryRaw" ||
-        prop === "$executeRaw" ||
-        prop === "$connect" ||
-        prop === "$disconnect"
-      ) {
-        return async (...args: unknown[]) => {
-          const embedded = await getEmbeddedPrisma(inMemory);
-          const fn = Reflect.get(embedded, prop) as (
-            ...a: unknown[]
-          ) => Promise<unknown>;
-          return fn.apply(embedded, args);
-        };
-      }
-
-      return new Proxy(
-        {},
-        {
-          get(_delTarget, methodProp) {
-            return async (...args: unknown[]) => {
-              const embedded = await getEmbeddedPrisma(inMemory);
-              const del = Reflect.get(embedded, prop) as object;
+            const wrapper = async (...args: unknown[]) => {
+              const client = await getClient();
+              const del = Reflect.get(client, prop) as object;
               const fn = Reflect.get(del, methodProp) as (
                 ...a: unknown[]
               ) => Promise<unknown>;
-              return fn.apply(del, args);
+              return await fn.apply(del, args);
             };
+            methodCache.set(methodProp, wrapper);
+            return wrapper;
           },
-        }
-      );
+        });
+      }
+
+      delegateCache.set(prop, value);
+      return value;
     },
   });
 }
@@ -195,11 +165,13 @@ export function createPrismaClient(options?: DatabaseModeOptions): PrismaClient 
 
   switch (mode) {
     case "embedded-disk":
-      return createEmbeddedPrisma(false);
+      return createGuardedPrisma(() => getEmbeddedPrisma(false));
     case "embedded-memory":
-      return createEmbeddedPrisma(true);
-    case "postgres":
-      return createPostgresPrisma();
+      return createGuardedPrisma(() => getEmbeddedPrisma(true));
+    case "postgres": {
+      const realClient = new PrismaClient();
+      return createGuardedPrisma(() => realClient);
+    }
     case "unconfigured":
       return createUnconfiguredPrisma();
   }

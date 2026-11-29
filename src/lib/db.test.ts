@@ -302,4 +302,21 @@ describe("Database client hardening tests (Task 01)", () => {
       expect(mockBootstrapLocalPGlite).toHaveBeenCalledWith({ inMemory: true });
     });
   });
+
+  describe("Test 5: Proxy delegate caching", () => {
+    it("returns the same cached proxy and method references on repeated access", async () => {
+      env.DATABASE_URL = "postgresql://test:test@localhost:5432/test";
+      delete env.TITLEIX_LOCAL_MODE;
+      env.NODE_ENV = "production";
+
+      vi.resetModules();
+      const { prisma } = await import("./db");
+
+      // Repeated model-delegate access must return the exact same proxy reference
+      expect(prisma.instrument).toBe(prisma.instrument);
+
+      // Repeated method access must return the exact same cached function reference
+      expect(prisma.instrument.findMany).toBe(prisma.instrument.findMany);
+    });
+  });
 });

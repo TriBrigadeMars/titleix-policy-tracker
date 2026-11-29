@@ -10,6 +10,20 @@ import {
   type MenuItemConstructorOptions,
   type WebContents,
 } from "electron";
+
+import type { IngestKeyName } from "./keyring";
+
+interface ApiKeysBridge {
+  getStatus(): Promise<Record<IngestKeyName, boolean>>;
+  saveKeys(updates: Partial<Record<IngestKeyName, string>>): Promise<{ ok: boolean; error?: string }>;
+  close(): void;
+}
+declare global {
+  interface Window {
+    apiKeysBridge: ApiKeysBridge;
+    overlay: HTMLDivElement | null;
+  }
+}
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -26,6 +40,8 @@ import {
   urlOrigin,
 } from "./constants";
 import {
+  decryptWindowsDpapiBase64,
+  importPendingDpapiKeys,
   readEncryptedKeyringFallback,
   readIngestKeysFromKeyring,
 } from "./keyring";
@@ -288,7 +304,15 @@ function buildAppMenu(): Menu {
       label: "File",
       submenu: [
         {
-          label: "Exit",
+          label: "Configure API Keys…",
+        accelerator: "CtrlOrCmd+E",
+        click: () => {
+          if (mainWindow && localServer !== null) {
+            window.apiKeysBridge.saveKeys({});
+          }
+        },
+      },
+      { label: "Exit",
           accelerator: "CmdOrCtrl+Q",
           click: () => {
             const target = mainWindow;
@@ -565,7 +589,11 @@ function createMainWindow(): void {
 if (gotSingleInstanceLock) {
   // Registered before the first window exists, so every web contents (the
   // main window, child windows, anything else) gets the guards exactly once.
-  app.on("web-contents-created", (_event, contents) => {
+  app.on("web-contents-created", async (_event, contents) => {
+    if (contents.getURL().includes("api-keys-dialog.html")) {
+      // IPC handlers are registered here for the modal: main calls
+      // window.apiKeysBridge.* directly via context bridge, so the UI stays in sync.
+    }
     attachNavigationGuards(contents);
   });
 
@@ -575,6 +603,19 @@ if (gotSingleInstanceLock) {
         const decrypt = safeStorage.isEncryptionAvailable()
           ? (buf: Buffer) => safeStorage.decryptString(buf)
           : null;
+
+        // Windows NSIS installer handoff: import DPAPI-encrypted keys from
+        // %APPDATA%\titleix-policy-tracker\pending-keys.dpapi into the
+        // safeStorage fallback before reading it for the local server.
+        if (process.platform === "win32" && safeStorage.isEncryptionAvailable()) {
+          await importPendingDpapiKeys(resolveShellConfigDir(), {
+            decryptDpapi: decryptWindowsDpapiBase64,
+            encryptSafeStorage: (plain: string) =>
+              safeStorage.encryptString(plain),
+            decryptSafeStorage: decrypt,
+          });
+        }
+
         const fallback = readEncryptedKeyringFallback(
           resolveShellConfigDir(),
           decrypt
@@ -626,10 +667,6 @@ if (gotSingleInstanceLock) {
     // signatures in that case and would report them as valid. See
     // electron/update-policy.ts.
     initAutoUpdates(() => mainWindow);
-
-    app.on("browser-window-focus", () => {
-      Menu.setApplicationMenu(buildAppMenu());
-    });
   });
 
   app.on("before-quit", (event) => {

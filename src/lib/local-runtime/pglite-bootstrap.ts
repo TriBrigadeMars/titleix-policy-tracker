@@ -107,6 +107,12 @@ export async function ensureLocalSession(
     },
   });
 
+  // Each launch generates a fresh random token, so drop any stale sessions
+  // for the local admin before binding the new one (prevents row leaks).
+  await prisma.session.deleteMany({
+    where: { userId: user.id, sessionToken: { not: trimmed } },
+  });
+
   const expires = new Date(Date.now() + TEN_YEARS_MS);
   await prisma.session.upsert({
     where: { sessionToken: trimmed },

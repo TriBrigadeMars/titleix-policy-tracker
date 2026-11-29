@@ -2,8 +2,6 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ExternalLink } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import {
   Table,
   TableBody,
@@ -17,7 +15,7 @@ import {
   type CellNoteTarget,
 } from "@/components/cell-note-editor";
 import { MatrixCell } from "@/components/matrix-cell";
-import { STATUS_COLORS } from "@/lib/status-colors";
+import { InstrumentCard } from "@/components/instrument-card";
 import type { CellNote, Instrument, IssueTag, Jurisdiction } from "@/types";
 
 interface ComparisonMatrixProps {
@@ -63,42 +61,39 @@ export function ComparisonMatrix({
     return map;
   }, [notes]);
 
-  const instrumentsByCell = useMemo(() => {
-    const map = new Map<string, Instrument[]>();
-    for (const inst of instruments) {
-      for (const link of inst.issueTags) {
-        const key = cellKey(inst.jurisdictionId, link.issueTag.id);
-        const list = map.get(key);
-        if (list) list.push(inst);
-        else map.set(key, [inst]);
+  const { instrumentsByCell, untaggedInstrumentsByJurisdiction, hasUntagged, jurisdictionHasRelevantInstrument } = useMemo(
+    () => {
+      const instrumentsByCell = new Map<string, Instrument[]>();
+      const untaggedInstrumentsByJurisdiction = new Map<string, Instrument[]>();
+      const jurisdictionHasRelevantInstrument = new Set<string>();
+      let hasUntagged = false;
+
+      for (const inst of instruments) {
+        jurisdictionHasRelevantInstrument.add(inst.jurisdictionId);
+        if (!inst.issueTags || inst.issueTags.length === 0) {
+          hasUntagged = true;
+          const list = untaggedInstrumentsByJurisdiction.get(inst.jurisdictionId);
+          if (list) list.push(inst);
+          else untaggedInstrumentsByJurisdiction.set(inst.jurisdictionId, [inst]);
+        } else {
+          for (const link of inst.issueTags) {
+            const key = cellKey(inst.jurisdictionId, link.issueTag.id);
+            const list = instrumentsByCell.get(key);
+            if (list) list.push(inst);
+            else instrumentsByCell.set(key, [inst]);
+          }
+        }
       }
-    }
-    return map;
-  }, [instruments]);
 
-  const untaggedInstrumentsByJurisdiction = useMemo(() => {
-    const map = new Map<string, Instrument[]>();
-    for (const inst of instruments) {
-      if (!inst.issueTags || inst.issueTags.length === 0) {
-        const list = map.get(inst.jurisdictionId);
-        if (list) list.push(inst);
-        else map.set(inst.jurisdictionId, [inst]);
-      }
-    }
-    return map;
-  }, [instruments]);
-
-  const hasUntagged = useMemo(() => {
-    return instruments.some((inst) => !inst.issueTags || inst.issueTags.length === 0);
-  }, [instruments]);
-
-  const jurisdictionHasRelevantInstrument = useMemo(() => {
-    const set = new Set<string>();
-    for (const inst of instruments) {
-      set.add(inst.jurisdictionId);
-    }
-    return set;
-  }, [instruments]);
+      return {
+        instrumentsByCell,
+        untaggedInstrumentsByJurisdiction,
+        hasUntagged,
+        jurisdictionHasRelevantInstrument,
+      };
+    },
+    [instruments]
+  );
 
   function handleSaved(note: CellNote) {
     setNotes((prev) => [
@@ -209,33 +204,11 @@ export function ComparisonMatrix({
                       {untaggedList.length > 0 ? (
                         <div className="space-y-1">
                           {untaggedList.map((inst) => (
-                            <div
+                            <InstrumentCard
                               key={inst.id}
-                              className="text-xs border rounded p-1.5 bg-background"
-                            >
-                              <div className="flex items-center gap-1">
-                                <Badge
-                                  variant="secondary"
-                                  className={STATUS_COLORS[inst.status]}
-                                >
-                                  {inst.status}
-                                </Badge>
-                                <span className="font-mono text-xs">
-                                  {inst.identifier}
-                                </span>
-                              </div>
-                              <div className="mt-1 font-medium">{inst.title}</div>
-                              {inst.sourceUrl && (
-                                <a
-                                  href={inst.sourceUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-blue-600 hover:underline flex items-center gap-1 mt-1"
-                                >
-                                  Source <ExternalLink className="h-3 w-3" />
-                                </a>
-                              )}
-                            </div>
+                              instrument={inst}
+                              className="bg-background"
+                            />
                           ))}
                         </div>
                       ) : (

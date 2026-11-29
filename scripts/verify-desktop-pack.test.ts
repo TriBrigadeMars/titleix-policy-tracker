@@ -52,6 +52,14 @@ async function buildUnpackedApp(options: {
     JSON.stringify({ name: "fixture", main: "electron-dist/main.js" })
   );
   write(path.join(appSrc, "electron-dist", "main.js"), "// shell\n");
+  write(
+    path.join(appSrc, "electron-dist", "api-keys-dialog.html"),
+    "<html>api-keys-dialog</html>\n"
+  );
+  write(
+    path.join(appSrc, "electron-dist", "api-keys-preload.js"),
+    "// preload\n"
+  );
   // The real shell names these variables; they are allowed in these files only.
   write(
     path.join(appSrc, "electron-dist", "keyring.js"),
@@ -79,6 +87,10 @@ async function buildUnpackedApp(options: {
   if (options.localBundle !== "missing") {
     const bundle = path.join(resources, "local-bundle");
     write(path.join(bundle, "local-server-entry.cjs"), "// entry\n");
+    write(
+      path.join(bundle, "seed-catalog.json"),
+      JSON.stringify({ jurisdictions: [], issueTags: [] })
+    );
     // Server code and env-variable names are expected in the local bundle;
     // the asar-only rules must not flag them.
     write(
@@ -117,6 +129,7 @@ function verify(args: string[], env: Record<string, string> = {}) {
     output: `${result.stdout}${result.stderr}`,
   };
 }
+
 
 describe("scripts/verify-desktop-pack.mjs", () => {
   it("reads the full updater closure from electron-builder.yml", () => {
@@ -209,5 +222,45 @@ describe("scripts/verify-desktop-pack.mjs", () => {
     const { status, output } = verify([path.join(root, "nope")]);
     expect(status).toBe(1);
     expect(output).toContain("Packaged archive not found");
+  });
+
+  it("verifies api-keys-dialog.html and api-keys-preload.js are present in app.asar", async () => {
+    const unpacked = await buildUnpackedApp({ localBundle: "complete" });
+    const { status, output } = verify([unpacked]);
+    expect(status).toBe(0);
+    expect(output).toContain("electron-dist/api-keys-dialog.html present in app.asar");
+    expect(output).toContain("electron-dist/api-keys-preload.js present in app.asar");
+  });
+
+  it("fails when seed-catalog.json is missing from resources/local-bundle", async () => {
+    const unpacked = await buildUnpackedApp({ localBundle: "complete" });
+    fs.rmSync(path.join(unpacked, "resources", "local-bundle", "seed-catalog.json"));
+    const { status, output } = verify([unpacked]);
+    expect(status).toBe(1);
+    expect(output).toMatch(/missing resources[\\/]local-bundle[\\/]seed-catalog\.json/);
+  });
+
+  it("fails when .env file is packaged", async () => {
+    const unpacked = await buildUnpackedApp({
+      localBundle: "complete",
+      asarFiles: { ".env": "test" },
+    });
+    const { status, output } = verify([unpacked]);
+    expect(status).toBe(1);
+    expect(output).toContain(".env in /.env");
+  });
+
+  it("fails when keyring.enc or pending-keys.dpapi files exist", async () => {
+    const unpacked = await buildUnpackedApp({
+      localBundle: "complete",
+      asarFiles: {
+        "keyring.enc": "encrypted",
+        "pending-keys.dpapi": "dpapi",
+      },
+    });
+    const { status, output } = verify([unpacked]);
+    expect(status).toBe(1);
+    expect(output).toContain("keyring.enc in /keyring.enc");
+    expect(output).toContain("pending-keys.dpapi in /pending-keys.dpapi");
   });
 });

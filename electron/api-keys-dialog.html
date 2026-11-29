@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Configure API Keys</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f4f6f9;
+      margin: 0;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+    }
+    .modal {
+      background: #ffffff;
+      border-radius: 10px;
+      width: 420px;
+      box-shadow: 0 8px 30px rgba(0, 0, 0, 0.15);
+      padding: 1.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: .75rem;
+    }
+    h1 {
+      margin: 0 0 .25rem;
+      font-size: 1.3rem;
+      color: #111827;
+    }
+    label {
+      display: block;
+      font-weight: 600;
+      font-size: .88rem;
+      color: #374151;
+      margin-top: .2rem;
+    }
+    input[type="password"],
+    input[type="text"] {
+      width: 100%;
+      padding: .45rem .55rem;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      font-size: .95rem;
+      box-sizing: border-box;
+    }
+    .status-row {
+      display: flex;
+      gap: .85rem;
+      margin-top: .25rem;
+    }
+    .key-status {
+      font-size: .82rem;
+      color: #6b7280;
+      min-width: 80px;
+      text-align: center;
+    }
+    .key-status.fully-ok { color: #16a34a; }
+    .key-status.not-configured { color: #9ca3af; }
+    button {
+      padding: .5rem 1.15rem;
+      border: none;
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: .95rem;
+    }
+    .btn-primary {
+      background: #2563eb;
+      color: #ffffff;
+    }
+    .btn-secondary {
+      background: #6b7280;
+      color: #ffffff;
+      margin-left: .5rem;
+    }
+    button:hover { opacity: .88; }
+  </style>
+</head>
+<body>
+  <div class="modal-overlay" id="overlay">
+    <div class="modal" role="dialog" aria-modal="true" id="modal">
+      <h1>Configure API Keys</h1>
+      <form id="keyForm">
+        <label>
+          CONGRESS_GOV_API_KEY
+          <input type="password" name="CONGRESS_GOV_API_KEY" placeholder="Enter key" autocomplete="off">
+        </label>
+        <label>
+          OPEN_STATES_API_KEY
+          <input type="password" name="OPEN_STATES_API_KEY" placeholder="Enter key" autocomplete="off">
+        </label>
+        <label>
+          LEGISCAN_API_KEY
+          <input type="password" name="LEGISCAN_API_KEY" placeholder="Enter key" autocomplete="off">
+        </label>
+        <label>
+          LEGISCAN_SESSION_ID
+          <input type="text" name="LEGISCAN_SESSION_ID" placeholder="Session ID" autocomplete="off">
+        </label>
+      </form>
+      <div class="status-row" id="statusRows"></div>
+      <div style="margin-top: .5rem; display: flex; justify-content: space-between;">
+        <button class="btn-secondary" id="cancelBtn">Cancel</button>
+        <button class="btn-primary" id="saveBtn">Save &amp; Restart Local Server</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById(keyForm);
+    const overlay = document.getElementById(overlay);
+
+    function renderStatus(status) {
+      for (const key in Object.keys(status)) {
+        const el = document.getElementById(key);
+        if (!el) continue;
+        el.textContent = status[key] ? Configured : Not set;
+        el.className = status[key]
+          ? key-status fully-ok
+          : key-status not-configured;
+      }
+    }
+
+    form.addEventListener(submit, async (e) => {
+      e.preventDefault();
+      const data = {};
+      new FormData(form).forEach((entry, name) => { data[name] = entry; });
+      const updates = Object.fromEntries(
+        Object.entries(data).filter(([, v]) => v.trim().length > 0)
+      );
+
+      try {
+        const response = await window.apiKeysBridge.saveKeys(updates);
+        if (response.ok) {
+          overlay.style.display = none;
+        } else {
+          alert(Failed to save:  + (response.error || unknown error));
+        }
+      } catch (err) {
+        console.error(err);
+        alert(Error:  + err);
+      }
+    });
+
+    document.getElementById(saveBtn).addEventListener(click, async () => {
+      try {
+        const response = await window.apiKeysBridge.saveKeys({});
+        if (response.ok) overlay.style.display = none;
+        else alert(Failed to save:  + (response.error || unknown));
+      } catch (err) {
+        console.error(err);
+        alert(Error:  + err);
+      }
+    });
+
+    document.getElementById(cancelBtn).addEventListener(click, () => {
+      overlay.style.display = none;
+    });
+
+    // Poll status from the main window after modal is shown
+    setTimeout(() => {
+      const loadStatus = async () => {
+        try {
+          const status = await window.apiKeysBridge.getStatus();
+          renderStatus(status);
+        } catch (e) {
+          console.error(getStatus failed:, e);
+        }
+      };
+      loadStatus();
+    }, 100);
+  </script>
+</body>
+</html>

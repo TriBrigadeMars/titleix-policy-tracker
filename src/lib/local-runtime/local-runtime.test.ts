@@ -16,6 +16,7 @@ import {
 } from "./uds-http";
 import {
   bootstrapLocalPGlite,
+  ensureLocalSession,
   LOCAL_ADMIN_EMAIL,
 } from "./pglite-bootstrap";
 
@@ -195,4 +196,22 @@ describe("PGlite local database bootstrap (migrations + seed + local session)", 
     },
     20_000
   );
+
+  it("removes stale local sessions when a new session token is bound", async () => {
+    const handle = await bootstrapLocalPGlite({
+      inMemory: true,
+      seedOnFirstRun: false,
+    });
+
+    try {
+      await ensureLocalSession(handle.prisma, "token-1");
+      await ensureLocalSession(handle.prisma, "token-2");
+
+      const sessions = await handle.prisma.session.findMany();
+      expect(sessions).toHaveLength(1);
+      expect(sessions[0].sessionToken).toBe("token-2");
+    } finally {
+      await handle.close();
+    }
+  }, 20_000);
 });

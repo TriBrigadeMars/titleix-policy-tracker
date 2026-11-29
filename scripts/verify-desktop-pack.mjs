@@ -54,9 +54,14 @@ const LOCAL_BUNDLE_DIR = path.join(RESOURCES_DIR, "local-bundle");
  */
 const REQUIRED_LOCAL_BUNDLE_FILES = [
   "local-server-entry.cjs",
+  "seed-catalog.json",
   path.join(".next", "required-server-files.json"),
   path.join("node_modules", "next", "package.json"),
   path.join("node_modules", "@prisma", "client", "package.json"),
+];
+const REQUIRED_ASAR_FILES = [
+  "electron-dist/api-keys-dialog.html",
+  "electron-dist/api-keys-preload.js",
 ];
 
 /** Runtime closure of electron-updater + electron-log, from `npm ls`. */
@@ -224,6 +229,44 @@ if (secretHits.length > 0) {
   }
 } else {
   ok("no secret or env material in asar text files");
+}
+
+// --- 6. required app-asar UI files ----------------------------------------
+for (const rel of REQUIRED_ASAR_FILES) {
+  if (!entrySet.has("/" + rel)) {
+    fail(`${rel} missing from app.asar`);
+  } else {
+    ok(`${rel} present in app.asar`);
+  }
+}
+
+// --- 7. no forbidden secret/env files in asar or local-bundle --------------
+const isForbiddenSecretFileName = (name) =>
+  name === ".env" ||
+  name.startsWith(".env.") ||
+  name === "pending-keys.dpapi" ||
+  name === "keyring.enc";
+
+const forbiddenHits = [];
+for (const entry of entrySet) {
+  const name = path.basename(entry);
+  if (isForbiddenSecretFileName(name)) {
+    forbiddenHits.push(`${name} in ${entry}`);
+  }
+}
+if (fs.existsSync(LOCAL_BUNDLE_DIR)) {
+  for (const dirent of fs.readdirSync(LOCAL_BUNDLE_DIR, { withFileTypes: true })) {
+    if (dirent.isFile() && isForbiddenSecretFileName(dirent.name)) {
+      forbiddenHits.push(`${dirent.name} in resources/local-bundle/${dirent.name}`);
+    }
+  }
+}
+if (forbiddenHits.length > 0) {
+  for (const hit of forbiddenHits) {
+    fail(hit);
+  }
+} else {
+  ok("no .env, pending-keys.dpapi, or keyring.enc files packaged");
 }
 
 // --- 4. packed entry point -------------------------------------------------
