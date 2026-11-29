@@ -3,6 +3,8 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle, ExternalLink, FileText, Filter, HelpCircle, Pencil, XCircle } from "lucide-react";
+import { Heading } from "@astryxdesign/core/Heading";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -82,11 +84,11 @@ export function TriageDashboard({
     : -1;
 
   return (
-    <main id="main-content" tabIndex={-1} className="container mx-auto py-8 px-4 pb-20 space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Editor Triage</h1>
-          <p className="text-muted-foreground mt-1">
+    <main id="main-content" tabIndex={-1} className="mx-auto max-w-[1440px] py-6 px-4 pb-16 sm:px-6 space-y-6">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
+        <div className="space-y-1">
+          <Heading level={1}>Editor Triage</Heading>
+          <p className="paragraph-text text-sm text-muted-foreground">
             Review ingested legislation and regulations, tag Title IX relevance, and assign matrix issue tags.
           </p>
         </div>
@@ -220,13 +222,11 @@ export function TriageDashboard({
         </div>
 
         {instruments.length === 0 ? (
-          <Card className="py-12 text-center text-muted-foreground">
-            <CardContent>
-              <p className="text-base font-medium">No instruments match the selected filters.</p>
-              <p className="text-sm mt-1">
-                Try switching the relevance filter or jurisdiction to view other items.
-              </p>
-            </CardContent>
+          <Card className="p-8">
+            <EmptyState
+              title="No instruments match the selected filters"
+              description="Try switching the relevance filter or jurisdiction to view other items."
+            />
           </Card>
         ) : (
           <div className="grid grid-cols-1 gap-4">

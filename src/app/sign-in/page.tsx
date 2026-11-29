@@ -41,13 +41,13 @@ export default async function SignInPage({
   const { error } = await searchParams;
 
   return (
-    <main id="main-content" tabIndex={-1} className="flex min-h-screen items-center justify-center p-4 pb-20">
-      <Card className="w-full max-w-md">
-        <CardHeader>
+    <main id="main-content" tabIndex={-1} className="flex min-h-[calc(100vh-4rem)] items-center justify-center p-4 pb-16">
+      <Card className="w-full max-w-md shadow-sm">
+        <CardHeader className="space-y-2">
           <CardTitle>
-            <h1 className="text-2xl font-bold tracking-tight">Sign in</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">Sign in</h1>
           </CardTitle>
-          <CardDescription>
+          <CardDescription className="leading-relaxed">
             Title IX Policy Tracker requires an account to view tracking data.
             Sign in with your Google account to continue.
           </CardDescription>

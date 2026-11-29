@@ -1,6 +1,6 @@
 "use client";
 
-import { Pencil } from "lucide-react";
+import { Pencil, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { CellNoteTarget } from "@/components/cell-note-editor";
 import { InstrumentCard } from "@/components/instrument-card";
@@ -30,76 +30,84 @@ export function MatrixCell({
 }: MatrixCellProps) {
   const emptyLabel = (() => {
     if (!jurisdictionHasRelevantInstruments) {
-      return "No relevant instruments in this jurisdiction yet";
+      return "No tracked policies yet";
     }
     if (jurisdictionHasUntaggedRelevant) {
-      return "Relevant bills are untagged for this issue (see Untagged row)";
+      return "Untagged bills exist (see below)";
     }
-    if (instruments.length > 0) {
-      return "No editor comparison note yet";
-    }
-    return "Nothing relevant tagged for this issue";
+    return "No tagged policies";
   })();
 
+  const openEditor = () =>
+    onEdit({
+      jurisdictionId: jurisdiction.id,
+      issueTagId: issueTag.id,
+      jurisdictionLabel: jurisdiction.name,
+      issueLabel: issueTag.label,
+      note: note ?? null,
+    });
+
   return (
-    <div className="flex items-start gap-2">
-      <div className="min-w-0 flex-1 space-y-2">
-        {note && (
-          <div>
-            <div className="paragraph-text text-sm whitespace-pre-wrap">{note.body}</div>
-            <div className="text-xs text-muted-foreground mt-1">
-              {note.author?.name ?? "An editor"}
-              {note.updatedAt
-                ? ` - last edited ${formatDate(note.updatedAt)}`
-                : ""}
-            </div>
+    <div className="space-y-2.5">
+      {instruments.length > 0 && (
+        <div className="space-y-2">
+          {instruments.map((inst) => (
+            <InstrumentCard key={inst.id} instrument={inst} />
+          ))}
+        </div>
+      )}
+
+      {note ? (
+        <div className="rounded-lg border-l-2 border-primary/70 bg-muted/40 px-3 py-2.5">
+          <p className="paragraph-text text-xs leading-relaxed text-foreground whitespace-pre-wrap">
+            {note.body}
+          </p>
+          <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+            <span>
+              {note.author?.name ?? "Editor"}
+              {note.updatedAt ? ` · ${formatDate(note.updatedAt)}` : ""}
+            </span>
+            {canEdit && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                aria-label={`Edit note for ${issueTag.label} in ${jurisdiction.name}`}
+                onClick={openEditor}
+              >
+                <Pencil className="h-3 w-3" aria-hidden="true" />
+                Edit
+              </Button>
+            )}
           </div>
-        )}
-
-        {instruments.length > 0 && (
-          <div className="space-y-1">
-            {instruments.map((inst) => (
-              <InstrumentCard key={inst.id} instrument={inst} />
-            ))}
-          </div>
-        )}
-
-        {!note && instruments.length === 0 && (
-          <span className="text-xs text-muted-foreground italic">
-            {emptyLabel}
-          </span>
-        )}
-
-        {!note && instruments.length > 0 && (
-          <span className="text-xs text-muted-foreground italic block mt-1">
-            No editor comparison note yet
-          </span>
-        )}
-      </div>
-
-      {canEdit && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 shrink-0 text-muted-foreground"
-          aria-label={
-            note
-              ? `Edit note for ${issueTag.label} in ${jurisdiction.name}`
-              : `Add note for ${issueTag.label} in ${jurisdiction.name}`
-          }
-          onClick={() =>
-            onEdit({
-              jurisdictionId: jurisdiction.id,
-              issueTagId: issueTag.id,
-              jurisdictionLabel: jurisdiction.name,
-              issueLabel: issueTag.label,
-              note: note ?? null,
-            })
-          }
-        >
-          <Pencil className="h-3 w-3" aria-hidden="true" />
-        </Button>
+        </div>
+      ) : (
+        <div className="flex items-center justify-between gap-2">
+          {instruments.length === 0 ? (
+            <span className="text-xs text-muted-foreground/80">
+              <span aria-hidden="true" className="mr-1.5 text-muted-foreground/50">
+                —
+              </span>
+              {emptyLabel}
+            </span>
+          ) : (
+            <span />
+          )}
+          {canEdit && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+              aria-label={`Add note for ${issueTag.label} in ${jurisdiction.name}`}
+              onClick={openEditor}
+            >
+              <Plus className="h-3 w-3" aria-hidden="true" />
+              Add note
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );

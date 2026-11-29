@@ -9,6 +9,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import Link from "next/link";
+import { LinkProvider } from "@astryxdesign/core/Link";
+import { Theme } from "@astryxdesign/core/theme";
+import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { applyAppearanceToDocument, resolveColorSchemeMode } from "@/lib/appearance/apply";
 import {
   loadInstalledComputerFonts,
@@ -295,10 +299,14 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
 
   return (
     <AppearanceContext.Provider value={value}>
-      {children}
-      <div className="sr-only" aria-live="polite" aria-atomic="true">
-        {announcement}
-      </div>
+      <Theme theme={neutralTheme} mode={resolvedMode}>
+        <LinkProvider component={Link}>
+          {children}
+          <div className="sr-only" aria-live="polite" aria-atomic="true">
+            {announcement}
+          </div>
+        </LinkProvider>
+      </Theme>
     </AppearanceContext.Provider>
   );
 }

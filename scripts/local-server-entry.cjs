@@ -252,14 +252,15 @@ async function main() {
   const requiredFiles = JSON.parse(
     fs.readFileSync(path.join(appDir, ".next", "required-server-files.json"), "utf8")
   );
-  const NextNodeServer = require("next/dist/server/next-server").default;
-  const nextServer = new NextNodeServer({
-    conf: requiredFiles.config,
+  process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = JSON.stringify(requiredFiles.config);
+  const next = require("next");
+  const nextApp = next({
+    dev: false,
     dir: appDir,
-    minimalMode: false,
-    customServer: true,
+    conf: requiredFiles.config,
   });
-  const requestHandler = nextServer.getRequestHandler();
+  await nextApp.prepare();
+  const requestHandler = nextApp.getRequestHandler();
 
   if (process.platform !== "win32") {
     ensurePrivateDir(path.dirname(socketPath));

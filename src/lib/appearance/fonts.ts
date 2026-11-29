@@ -1,7 +1,11 @@
 export const SYSTEM_UI_FONT_STACK =
   'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
+export const GOOGLE_SANS_FONT_STACK =
+  `var(--font-google-sans), "Google Sans", ${SYSTEM_UI_FONT_STACK}`;
+
 export const CURATED_FONTS: readonly string[] = [
+  "Google Sans",
   "Segoe UI",
   "Arial",
   "Verdana",

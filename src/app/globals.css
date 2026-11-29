@@ -1,6 +1,19 @@
+@layer reset, astryx-base, astryx-theme;
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+@import "@astryxdesign/theme-neutral/theme.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer reset {
+  :where(*),
+  :where(*)::before,
+  :where(*)::after {
+    border-color: hsl(var(--border));
+  }
+}
 
 @layer base {
   :root {
@@ -30,11 +43,15 @@
     --appearance-contrast-boost: 0%;
     --menu-opacity: 90%;
     --menu-blur: 7px;
-    --font-app-ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-app-ui: var(--font-google-sans), "Google Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     --font-paragraph: var(--font-app-ui);
+    --font-family-body: var(--font-app-ui);
+    --font-family-heading: var(--font-app-ui);
+    --font-family-code: var(--font-google-sans-code), ui-monospace, Consolas, monospace;
   }
 
-  .dark {
+  .dark,
+  [data-theme="dark"] {
     --background: 210 5.3% 7.5%;
     --foreground: 190 4.3% 85.5%;
     --card: 210 3.8% 10.2%;
@@ -56,12 +73,9 @@
     --ring: 198 53.5% 48%;
   }
 
-  * {
-    @apply border-border;
-  }
-
   body {
-    @apply bg-background text-foreground;
+    background-color: hsl(var(--background));
+    color: hsl(var(--foreground));
     font-family: var(--font-app-ui);
   }
 

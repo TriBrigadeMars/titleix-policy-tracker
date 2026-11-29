@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Check, ChevronsUpDown, X } from "lucide-react";
+import { Check, Plus, RotateCcw } from "lucide-react";
+import { Token } from "@astryxdesign/core/Token";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,7 +18,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { Badge } from "@/components/ui/badge";
 import { MAX_COMPARISON_JURISDICTIONS } from "@/lib/search-params";
 import type { Jurisdiction } from "@/types";
 
@@ -42,6 +42,9 @@ export function JurisdictionSelector({
     .map((code) => jurisdictions.find((j) => j.code === code))
     .filter((j): j is Jurisdiction => j != null);
 
+  const federal = jurisdictions.filter((j) => j.level === "FEDERAL");
+  const states = jurisdictions.filter((j) => j.level !== "FEDERAL");
+
   const toggle = (code: string) => {
     if (selected.includes(code)) {
       setLimitNotice("");
@@ -59,67 +62,122 @@ export function JurisdictionSelector({
     onChange(selected.filter((s) => s !== code));
   };
 
+  const atLimit = selected.length >= maxSelections;
+
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap gap-1.5">
-        {selectedJurisdictions.map((j) => (
-          <Badge key={j.code} variant="secondary" className="gap-1 pr-1">
-            <span>{j.code}</span>
-            <button
-              type="button"
-              onClick={() => remove(j.code)}
-              aria-label={`Remove ${j.name} (${j.code})`}
-              className="inline-flex min-h-6 min-w-6 items-center justify-center rounded-full hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <X className="h-3 w-3" aria-hidden="true" />
-            </button>
-          </Badge>
-        ))}
+    <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-wrap items-center gap-2">
+        {selectedJurisdictions.length === 0 ? (
+          <span className="text-sm text-muted-foreground">
+            No jurisdictions selected. Add at least two to compare.
+          </span>
+        ) : (
+          selectedJurisdictions.map((j) => (
+            <Token
+              key={j.code}
+              label={`${j.name} (${j.code})`}
+              color={j.level === "FEDERAL" ? "blue" : "default"}
+              size="md"
+              onRemove={() => remove(j.code)}
+            />
+          ))
+        )}
       </div>
 
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
+      <div className="flex shrink-0 items-center gap-2">
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              role="combobox"
+              aria-expanded={open}
+              aria-label="Select jurisdictions to compare"
+              className="h-8 gap-1.5 rounded-lg text-xs font-medium"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Add jurisdiction</span>
+              <span className="ml-0.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                {selected.length}/{maxSelections}
+              </span>
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-72 p-0" align="end">
+            <Command>
+              <CommandInput aria-label="Search jurisdictions" placeholder="Search state or federal..." />
+              <CommandList>
+                <CommandEmpty>No jurisdiction found.</CommandEmpty>
+                {federal.length > 0 && (
+                  <CommandGroup heading="Federal">
+                    {federal.map((j) => {
+                      const isSelected = selected.includes(j.code);
+                      return (
+                        <CommandItem
+                          key={j.code}
+                          value={`${j.code} ${j.name}`}
+                          disabled={!isSelected && atLimit}
+                          onSelect={() => toggle(j.code)}
+                        >
+                          <Check
+                            className={cn(
+                              "mr-2 h-4 w-4",
+                              isSelected ? "opacity-100" : "opacity-0"
+                            )}
+                          />
+                          <span className="font-mono text-xs font-semibold w-7">{j.code}</span>
+                          <span className="ml-1.5 text-sm">{j.name}</span>
+                        </CommandItem>
+                      );
+                    })}
+                  </CommandGroup>
+                )}
+                {states.length > 0 && (
+                  <CommandGroup heading="States & Territories">
+                    {states.map((j) => {
+                      const isSelected = selected.includes(j.code);
+                      return (
+                        <CommandItem
+                          key={j.code}
+                          value={`${j.code} ${j.name}`}
+                          disabled={!isSelected && atLimit}
+                          onSelect={() => toggle(j.code)}
+                        >
+                          <Check
+                            className={cn(
+                              "mr-2 h-4 w-4",
+                              isSelected ? "opacity-100" : "opacity-0"
+                            )}
+                          />
+                          <span className="font-mono text-xs font-semibold w-7">{j.code}</span>
+                          <span className="ml-1.5 text-sm">{j.name}</span>
+                        </CommandItem>
+                      );
+                    })}
+                  </CommandGroup>
+                )}
+              </CommandList>
+            </Command>
+          </PopoverContent>
+        </Popover>
+
+        {selected.length > 0 && (
           <Button
             type="button"
-            variant="outline"
-            role="combobox"
-            aria-expanded={open}
-            aria-label="Select jurisdictions to compare"
-            className="w-full justify-between"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setLimitNotice("");
+              onChange([]);
+            }}
+            aria-label="Clear selected jurisdictions"
+            className="h-8 gap-1 px-2.5 text-xs text-muted-foreground hover:text-foreground"
           >
-            {selected.length === 0
-              ? "Select jurisdictions..."
-              : `${selected.length} selected (max ${maxSelections})`}
-            <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" aria-hidden="true" />
+            <RotateCcw className="h-3 w-3" aria-hidden="true" />
+            <span className="hidden sm:inline">Clear</span>
           </Button>
-        </PopoverTrigger>
-        <PopoverContent className="w-full p-0">
-          <Command>
-            <CommandInput aria-label="Search jurisdictions" placeholder="Search jurisdictions..." />
-            <CommandList>
-              <CommandEmpty>No jurisdiction found.</CommandEmpty>
-              <CommandGroup>
-                {jurisdictions.map((j) => (
-                  <CommandItem
-                    key={j.code}
-                    value={`${j.code} ${j.name}`}
-                    onSelect={() => toggle(j.code)}
-                  >
-                    <Check
-                      className={cn(
-                        "mr-2 h-4 w-4",
-                        selected.includes(j.code) ? "opacity-100" : "opacity-0"
-                      )}
-                    />
-                    <span className="font-medium">{j.code}</span>
-                    <span className="ml-2 text-muted-foreground">{j.name}</span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            </CommandList>
-          </Command>
-        </PopoverContent>
-      </Popover>
+        )}
+      </div>
 
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {limitNotice}

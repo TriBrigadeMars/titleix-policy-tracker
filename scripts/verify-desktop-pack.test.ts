@@ -102,6 +102,8 @@ async function buildUnpackedApp(options: {
         path.join(bundle, ".next", "required-server-files.json"),
         JSON.stringify({ config: {} })
       );
+      write(path.join(bundle, ".next", "static", "css", "app.css"), "body{}\n");
+      write(path.join(bundle, ".next", "static", "chunks", "main.js"), "// chunk\n");
     }
     if (options.localBundle !== "no-node-modules") {
       write(
@@ -238,6 +240,17 @@ describe("scripts/verify-desktop-pack.mjs", () => {
     const { status, output } = verify([unpacked]);
     expect(status).toBe(1);
     expect(output).toMatch(/missing resources[\\/]local-bundle[\\/]seed-catalog\.json/);
+  });
+
+  it("fails when .next/static/css is missing from resources/local-bundle", async () => {
+    const unpacked = await buildUnpackedApp({ localBundle: "complete" });
+    fs.rmSync(path.join(unpacked, "resources", "local-bundle", ".next", "static", "css"), {
+      recursive: true,
+      force: true,
+    });
+    const { status, output } = verify([unpacked]);
+    expect(status).toBe(1);
+    expect(output).toContain("missing compiled CSS assets");
   });
 
   it("fails when .env file is packaged", async () => {

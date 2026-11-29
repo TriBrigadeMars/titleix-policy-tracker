@@ -3,6 +3,8 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Filter, Search, Shield, ShieldAlert, ShieldCheck, User as UserIcon, X } from "lucide-react";
+import { Banner } from "@astryxdesign/core/Banner";
+import { Heading } from "@astryxdesign/core/Heading";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -118,33 +120,24 @@ export function AdminUserTable({
   const hasActiveFilters = Boolean(filters.search || filters.role);
 
   return (
-    <main id="main-content" tabIndex={-1} className="container mx-auto py-8 px-4 pb-20 space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">User Administration</h1>
-          <p className="text-muted-foreground mt-1">
+    <main id="main-content" tabIndex={-1} className="mx-auto max-w-[1440px] py-6 px-4 pb-16 sm:px-6 space-y-6">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
+        <div className="space-y-1">
+          <Heading level={1}>User Administration</Heading>
+          <p className="paragraph-text text-sm text-muted-foreground">
             Manage user roles and permissions across Reader, Editor, and Admin tiers.
           </p>
         </div>
       </div>
 
       {errorMessage && (
-        <div
-          role="alert"
-          className="rounded-md bg-destructive/15 p-4 text-destructive text-sm flex items-center justify-between"
-        >
-          <span>{errorMessage}</span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label="Dismiss error message"
-            onClick={() => setErrorMessage(null)}
-            className="min-h-6 min-w-6 p-1 text-destructive hover:bg-transparent"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </Button>
-        </div>
+        <Banner
+          status="error"
+          title="Role update failed"
+          description={errorMessage}
+          isDismissable
+          onDismiss={() => setErrorMessage(null)}
+        />
       )}
 
       {/* Filter Toolbar */}

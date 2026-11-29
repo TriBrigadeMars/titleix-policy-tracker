@@ -1,20 +1,23 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import { AppearanceProvider } from "@/components/appearance/appearance-provider";
-import { SettingsLauncher } from "@/components/appearance/settings-launcher";
 import { SettingsModal } from "@/components/appearance/settings-modal";
 import { SiteHeader } from "@/components/site-header";
 import { buildBootInitScript } from "@/lib/appearance/apply";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
+const googleSans = localFont({
+  src: "./fonts/GoogleSans-Latin.woff2",
+  weight: "400 700",
+  variable: "--font-google-sans",
+  display: "swap",
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+const googleSansCode = localFont({
+  src: "./fonts/GoogleSansCode-Latin.woff2",
+  weight: "400 600",
+  variable: "--font-google-sans-code",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
@@ -35,7 +38,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html
+      lang="en"
+      data-astryx-theme="neutral"
+      className={`${googleSans.variable} ${googleSansCode.variable}`}
+      suppressHydrationWarning
+    >
       <head>
         <script
           dangerouslySetInnerHTML={{
@@ -43,7 +51,7 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
+      <body className="antialiased">
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
@@ -53,7 +61,6 @@ export default function RootLayout({
         <AppearanceProvider>
           <SiteHeader />
           {children}
-          <SettingsLauncher />
           <SettingsModal />
         </AppearanceProvider>
       </body>
