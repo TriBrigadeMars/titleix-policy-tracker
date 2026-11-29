@@ -39,7 +39,6 @@ files:
   - node_modules/sax/**/*
 
   - "!src/**/*"
-  - "!src-tauri/**/*"
   - "!local-bundle/**/*"
   - "!prisma/**/*"
   - "!.next/**/*"
@@ -139,6 +138,7 @@ publish:
   releaseType: release
 
 nsis:
+  include: build/installer.nsh
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true

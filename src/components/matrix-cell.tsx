@@ -1,11 +1,10 @@
 "use client";
 
-import { ExternalLink, Pencil } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { CellNoteTarget } from "@/components/cell-note-editor";
+import { InstrumentCard } from "@/components/instrument-card";
 import { formatDate } from "@/lib/format-date";
-import { STATUS_COLORS } from "@/lib/status-colors";
 import type { CellNote, Instrument, IssueTag, Jurisdiction } from "@/types";
 
 interface MatrixCellProps {
@@ -60,28 +59,7 @@ export function MatrixCell({
         {instruments.length > 0 && (
           <div className="space-y-1">
             {instruments.map((inst) => (
-              <div key={inst.id} className="text-xs border rounded p-1.5">
-                <div className="flex items-center gap-1">
-                  <Badge
-                    variant="secondary"
-                    className={STATUS_COLORS[inst.status]}
-                  >
-                    {inst.status}
-                  </Badge>
-                  <span className="font-mono text-xs">{inst.identifier}</span>
-                </div>
-                <div className="mt-1 font-medium">{inst.title}</div>
-                {inst.sourceUrl && (
-                  <a
-                    href={inst.sourceUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-blue-600 hover:underline flex items-center gap-1 mt-1"
-                  >
-                    Source <ExternalLink className="h-3 w-3" />
-                  </a>
-                )}
-              </div>
+              <InstrumentCard key={inst.id} instrument={inst} />
             ))}
           </div>
         )}

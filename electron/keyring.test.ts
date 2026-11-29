@@ -3,7 +3,12 @@ import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { readIngestKeysFromKeyring } from "./keyring";
+import {
+  importPendingDpapiKeys,
+  readEncryptedKeyringFallback,
+  readIngestKeysFromKeyring,
+  writeEncryptedKeyringFallback,
+} from "./keyring";
 import {
   injectSessionCookieHeader,
   proxyCustomSchemeToSocket,
@@ -105,5 +110,159 @@ describe("proxyCustomSchemeToSocket", () => {
     expect(injectSessionCookieHeader("a=1; b=2", "tok")).toBe(
       "authjs.session-token=tok; a=1; b=2"
     );
+  });
+});
+
+describe("writeEncryptedKeyringFallback / readEncryptedKeyringFallback", () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    for (const d of tempDirs.splice(0)) {
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  // Identity encrypt/decrypt stand in for safeStorage in tests.
+  const encrypt = (plain: string) => Buffer.from(plain, "utf8");
+  const decrypt = (buf: Buffer) => buf.toString("utf8");
+
+  it("round-trips known keys and ignores unknown or empty values", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "titleix-keyring-"));
+    tempDirs.push(dir);
+
+    expect(
+      writeEncryptedKeyringFallback(
+        dir,
+        {
+          CONGRESS_GOV_API_KEY: "  cg_secret_123  ",
+          OPEN_STATES_API_KEY: "",
+          LEGISCAN_API_KEY: "ls_fallback_456",
+          LEGISCAN_SESSION_ID: "sess_789",
+        },
+        encrypt
+      )
+    ).toBe(true);
+
+    expect(readEncryptedKeyringFallback(dir, decrypt)).toEqual({
+      CONGRESS_GOV_API_KEY: "cg_secret_123",
+      LEGISCAN_API_KEY: "ls_fallback_456",
+      LEGISCAN_SESSION_ID: "sess_789",
+    });
+  });
+
+  it("returns false when encrypt is null and writes nothing", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "titleix-keyring-"));
+    tempDirs.push(dir);
+
+    expect(
+      writeEncryptedKeyringFallback(dir, { CONGRESS_GOV_API_KEY: "x" }, null)
+    ).toBe(false);
+    expect(fs.existsSync(path.join(dir, "keyring.enc"))).toBe(false);
+  });
+});
+
+describe("importPendingDpapiKeys", () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    for (const d of tempDirs.splice(0)) {
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  const encrypt = (plain: string) => Buffer.from(plain, "utf8");
+  const decrypt = (buf: Buffer) => buf.toString("utf8");
+  const decodeBase64 = async (base64: string) =>
+    Buffer.from(base64, "base64").toString("utf8");
+
+  it("merges pending installer keys with existing fallback keys, pending wins", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "titleix-keyring-"));
+    tempDirs.push(dir);
+
+    writeEncryptedKeyringFallback(
+      dir,
+      { CONGRESS_GOV_API_KEY: "existing_cg" },
+      encrypt
+    );
+    fs.writeFileSync(
+      path.join(dir, "pending-keys.dpapi"),
+      Buffer.from(
+        JSON.stringify({
+          CONGRESS_GOV_API_KEY: "pending_cg",
+          OPEN_STATES_API_KEY: "pending_os",
+        })
+      ).toString("base64")
+    );
+
+    const ok = await importPendingDpapiKeys(dir, {
+      decryptDpapi: decodeBase64,
+      encryptSafeStorage: encrypt,
+      decryptSafeStorage: decrypt,
+    });
+
+    expect(ok).toBe(true);
+    expect(fs.existsSync(path.join(dir, "pending-keys.dpapi"))).toBe(false);
+    expect(readEncryptedKeyringFallback(dir, decrypt)).toEqual({
+      CONGRESS_GOV_API_KEY: "pending_cg",
+      OPEN_STATES_API_KEY: "pending_os",
+    });
+  });
+
+  it("ignores unknown keys from the pending file", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "titleix-keyring-"));
+    tempDirs.push(dir);
+
+    fs.writeFileSync(
+      path.join(dir, "pending-keys.dpapi"),
+      Buffer.from(
+        JSON.stringify({
+          OPEN_STATES_API_KEY: "pending_os",
+          UNKNOWN_KEY: "should_be_ignored",
+        })
+      ).toString("base64")
+    );
+
+    const ok = await importPendingDpapiKeys(dir, {
+      decryptDpapi: decodeBase64,
+      encryptSafeStorage: encrypt,
+      decryptSafeStorage: decrypt,
+    });
+
+    expect(ok).toBe(true);
+    expect(readEncryptedKeyringFallback(dir, decrypt)).toEqual({
+      OPEN_STATES_API_KEY: "pending_os",
+    });
+  });
+
+  it("deletes pending-keys.dpapi even on malformed JSON", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "titleix-keyring-"));
+    tempDirs.push(dir);
+
+    fs.writeFileSync(
+      path.join(dir, "pending-keys.dpapi"),
+      "not-valid-base64-json"
+    );
+
+    const ok = await importPendingDpapiKeys(dir, {
+      decryptDpapi: decodeBase64,
+      encryptSafeStorage: encrypt,
+      decryptSafeStorage: decrypt,
+    });
+
+    expect(ok).toBe(false);
+    expect(fs.existsSync(path.join(dir, "pending-keys.dpapi"))).toBe(false);
+  });
+
+  it("returns false when no pending file exists", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "titleix-keyring-"));
+    tempDirs.push(dir);
+
+    const ok = await importPendingDpapiKeys(dir, {
+      decryptDpapi: decodeBase64,
+      encryptSafeStorage: encrypt,
+      decryptSafeStorage: decrypt,
+    });
+
+    expect(ok).toBe(false);
   });
 });

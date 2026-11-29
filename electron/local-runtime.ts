@@ -108,7 +108,8 @@ export function injectSessionCookieHeader(
 export async function proxyCustomSchemeToSocket(
   req: Request,
   socketPath: string,
-  sessionToken: string
+  sessionToken: string,
+  timeoutMs = 30_000
 ): Promise<Response> {
   const parsed = new URL(req.url);
   const targetPath = `${parsed.pathname || "/"}${parsed.search}`;
@@ -141,6 +142,11 @@ export async function proxyCustomSchemeToSocket(
   }
 
   return new Promise<Response>((resolve, reject) => {
+    if (req.signal?.aborted) {
+      reject(new Error("Request aborted"));
+      return;
+    }
+
     const upstream = http.request(
       {
         socketPath,
@@ -152,6 +158,7 @@ export async function proxyCustomSchemeToSocket(
         const chunks: Buffer[] = [];
         res.on("data", (c: Buffer) => chunks.push(c));
         res.on("end", () => {
+          cleanup();
           const responseHeaders = new Headers();
           for (const [k, v] of Object.entries(res.headers)) {
             if (v === undefined) continue;
@@ -174,11 +181,34 @@ export async function proxyCustomSchemeToSocket(
             })
           );
         });
-        res.on("error", reject);
+        res.on("error", (err) => {
+          cleanup();
+          reject(err);
+        });
       }
     );
 
-    upstream.on("error", reject);
+    const onAbort = () => {
+      upstream.destroy(new Error("Request aborted"));
+    };
+    if (req.signal) {
+      req.signal.addEventListener("abort", onAbort);
+    }
+
+    const cleanup = () => {
+      if (req.signal) {
+        req.signal.removeEventListener("abort", onAbort);
+      }
+    };
+
+    upstream.on("error", (err) => {
+      cleanup();
+      reject(err);
+    });
+    upstream.setTimeout(timeoutMs, () => {
+      upstream.destroy(new Error("Upstream local server request timed out"));
+    });
+
     if (bodyBuf && bodyBuf.byteLength > 0) {
       upstream.write(bodyBuf);
     }
@@ -255,6 +285,7 @@ export async function startManagedLocalServer(options: {
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
+      cleanup();
       child.kill("SIGKILL");
       reject(
         new Error(
@@ -263,29 +294,44 @@ export async function startManagedLocalServer(options: {
       );
     }, timeoutMs);
 
-    child.stdout?.on("data", (chunk: Buffer) => {
+    const onStdout = (chunk: Buffer) => {
       const text = chunk.toString("utf8");
       if (!settled && text.includes("READY ")) {
         settled = true;
-        clearTimeout(timer);
+        cleanup();
         resolve();
       }
-    });
+    };
 
-    child.stderr?.on("data", (chunk: Buffer) => {
+    const onStderr = (chunk: Buffer) => {
       stderrTail = (stderrTail + chunk.toString("utf8")).slice(-2000);
-    });
+    };
 
-    child.once("exit", (code, signal) => {
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      cleanup();
       reject(
         new Error(
           `Local server exited prematurely (code=${code}, signal=${signal}): ${stderrTail}`
         )
       );
-    });
+    };
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      child.stdout?.off("data", onStdout);
+      child.stderr?.off("data", onStderr);
+      child.off("exit", onExit);
+      // Keep draining the child's stdio pipes without retaining buffers or
+      // closures in JS.
+      child.stdout?.resume();
+      child.stderr?.resume();
+    };
+
+    child.stdout?.on("data", onStdout);
+    child.stderr?.on("data", onStderr);
+    child.once("exit", onExit);
   });
 
   let stopped = false;

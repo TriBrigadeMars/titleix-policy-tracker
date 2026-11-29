@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { requireUser, requireRole } from "@/lib/auth-guards";
 import { parseComparisonQuery } from "@/lib/search-params";
@@ -7,7 +6,12 @@ import {
   cellNoteInclude,
   getCellNotesForComparison,
 } from "@/lib/queries";
-import { cellNoteUpsertSchema, formatIssues } from "@/lib/validation";
+import { cellNoteUpsertSchema } from "@/lib/validation";
+import {
+  extractRequiredId,
+  isForeignKeyError,
+  parseValidatedJson,
+} from "@/lib/api-helpers";
 
 export async function GET(request: Request) {
   const guard = await requireUser();
@@ -33,20 +37,8 @@ export async function PUT(request: Request) {
   const guard = await requireRole("EDITOR");
   if (!guard.ok) return guard.response;
 
-  let payload: unknown;
-  try {
-    payload = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
-
-  const parsed = cellNoteUpsertSchema.safeParse(payload);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: "Invalid request body", issues: formatIssues(parsed.error) },
-      { status: 400 }
-    );
-  }
+  const parsed = await parseValidatedJson(request, cellNoteUpsertSchema);
+  if (!parsed.ok) return parsed.response;
 
   const { jurisdictionId, issueTagId, body } = parsed.data;
 
@@ -62,10 +54,7 @@ export async function PUT(request: Request) {
 
     return NextResponse.json(cellNote);
   } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2003"
-    ) {
+    if (isForeignKeyError(error)) {
       return NextResponse.json(
         { error: "Unknown jurisdiction or issue tag" },
         { status: 400 }
@@ -80,7 +69,7 @@ export async function DELETE(request: Request) {
   const guard = await requireRole("EDITOR");
   if (!guard.ok) return guard.response;
 
-  const id = new URL(request.url).searchParams.get("id")?.trim();
+  const id = extractRequiredId(request);
   if (!id) {
     return NextResponse.json({ error: "Missing id" }, { status: 400 });
   }

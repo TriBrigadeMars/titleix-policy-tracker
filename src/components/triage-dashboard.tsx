@@ -77,6 +77,10 @@ export function TriageDashboard({
     setEditingInstrument(updated);
   }
 
+  const editingIndex = editingInstrument
+    ? instruments.findIndex((i) => i.id === editingInstrument.id)
+    : -1;
+
   return (
     <main className="container mx-auto py-8 px-4 space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -359,11 +363,7 @@ export function TriageDashboard({
           issueTags={issueTags}
           isOpen={true}
           onClose={() => setEditingInstrument(null)}
-          hasNext={
-            instruments.findIndex((i) => i.id === editingInstrument.id) >= 0 &&
-            instruments.findIndex((i) => i.id === editingInstrument.id) <
-              instruments.length - 1
-          }
+          hasNext={editingIndex >= 0 && editingIndex < instruments.length - 1}
           onSaved={handleInstrumentSaved}
           onUpdated={handleInstrumentUpdated}
         />
