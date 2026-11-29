@@ -1,4 +1,9 @@
+import type { Metadata } from "next";
 import { AdminUserTable } from "@/components/admin-user-table";
+
+export const metadata: Metadata = {
+  title: "User Administration",
+};
 import { getUsers } from "@/lib/queries";
 import { requirePageRole } from "@/lib/auth-guards";
 import { parseUserListQuery } from "@/lib/search-params";

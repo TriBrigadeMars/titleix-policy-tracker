@@ -33,9 +33,10 @@ export function InstrumentCard({ instrument, className }: InstrumentCardProps) {
           href={instrument.sourceUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-blue-600 hover:underline flex items-center gap-1 mt-1"
+          aria-label={`Official source for ${instrument.identifier} (opens in new tab)`}
+          className="text-primary hover:underline inline-flex items-center gap-1 mt-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
         >
-          Source <ExternalLink className="h-3 w-3" />
+          Source <ExternalLink className="h-3 w-3" aria-hidden="true" />
         </a>
       )}
     </div>

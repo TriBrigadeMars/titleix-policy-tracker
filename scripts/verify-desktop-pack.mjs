@@ -129,6 +129,11 @@ const ALLOWED_ENV_NAME_REFERENCES = {
     "OPEN_STATES_API_KEY",
     "LEGISCAN_API_KEY",
   ],
+  "/electron-dist/api-keys-dialog.html": [
+    "CONGRESS_GOV_API_KEY",
+    "OPEN_STATES_API_KEY",
+    "LEGISCAN_API_KEY",
+  ],
   "/electron-dist/local-runtime.js": ["DATABASE_URL", "AUTH_SECRET"],
 };
 

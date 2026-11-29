@@ -17,6 +17,7 @@ import {
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
@@ -117,7 +118,7 @@ export function AdminUserTable({
   const hasActiveFilters = Boolean(filters.search || filters.role);
 
   return (
-    <main className="container mx-auto py-8 px-4 space-y-6">
+    <main id="main-content" tabIndex={-1} className="container mx-auto py-8 px-4 pb-20 space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">User Administration</h1>
@@ -128,15 +129,20 @@ export function AdminUserTable({
       </div>
 
       {errorMessage && (
-        <div className="rounded-md bg-destructive/15 p-4 text-destructive text-sm flex items-center justify-between">
+        <div
+          role="alert"
+          className="rounded-md bg-destructive/15 p-4 text-destructive text-sm flex items-center justify-between"
+        >
           <span>{errorMessage}</span>
           <Button
+            type="button"
             variant="ghost"
             size="sm"
+            aria-label="Dismiss error message"
             onClick={() => setErrorMessage(null)}
-            className="h-auto p-0 text-destructive hover:bg-transparent"
+            className="min-h-6 min-w-6 p-1 text-destructive hover:bg-transparent"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </Button>
         </div>
       )}
@@ -145,15 +151,20 @@ export function AdminUserTable({
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base font-semibold flex items-center gap-2">
-            <Filter className="h-4 w-4" /> Filter Users
+            <Filter className="h-4 w-4" aria-hidden="true" />
+            <h2>Filter Users</h2>
           </CardTitle>
         </CardHeader>
         <CardContent>
           <div className="flex flex-col md:flex-row items-stretch md:items-center gap-4">
             <form onSubmit={handleSearchSubmit} className="flex-1 flex gap-2">
               <div className="relative flex-1">
-                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                <label htmlFor="admin-user-search" className="sr-only">
+                  Search users by name or email
+                </label>
+                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" aria-hidden="true" />
                 <Input
+                  id="admin-user-search"
                   type="search"
                   placeholder="Search by name or email..."
                   value={searchVal}
@@ -175,7 +186,7 @@ export function AdminUserTable({
                   })
                 }
               >
-                <SelectTrigger className="w-[140px] h-9">
+                <SelectTrigger aria-label="Filter users by role" className="w-[140px] h-9">
                   <SelectValue placeholder="All Roles" />
                 </SelectTrigger>
                 <SelectContent>
@@ -205,18 +216,21 @@ export function AdminUserTable({
       <Card>
         <CardHeader className="pb-3 flex flex-row items-center justify-between">
           <CardTitle className="text-base font-semibold">
-            Users ({users.length})
+            <h2>Users ({users.length})</h2>
           </CardTitle>
         </CardHeader>
         <CardContent>
           <Table>
+            <TableCaption className="sr-only">
+              Registered users and their assigned access roles.
+            </TableCaption>
             <TableHeader>
               <TableRow>
-                <TableHead>User</TableHead>
-                <TableHead>Email</TableHead>
-                <TableHead>Current Role</TableHead>
-                <TableHead>Joined</TableHead>
-                <TableHead className="text-right">Change Role</TableHead>
+                <TableHead scope="col">User</TableHead>
+                <TableHead scope="col">Email</TableHead>
+                <TableHead scope="col">Current Role</TableHead>
+                <TableHead scope="col">Joined</TableHead>
+                <TableHead scope="col" className="text-right">Change Role</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -240,13 +254,16 @@ export function AdminUserTable({
 
                   return (
                     <TableRow key={user.id}>
-                      <TableCell className="font-medium">
+                      <th scope="row" className="p-2 text-left align-middle font-medium">
                         <div className="flex items-center gap-2">
-                          <div className="h-8 w-8 rounded-full bg-muted flex items-center justify-center text-muted-foreground text-xs font-medium uppercase">
+                          <div
+                            aria-hidden="true"
+                            className="h-8 w-8 rounded-full bg-muted flex items-center justify-center text-muted-foreground text-xs font-medium uppercase"
+                          >
                             {user.name ? (
                               user.name.charAt(0)
                             ) : (
-                              <UserIcon className="h-4 w-4" />
+                              <UserIcon className="h-4 w-4" aria-hidden="true" />
                             )}
                           </div>
                           <div className="flex flex-col">
@@ -260,15 +277,15 @@ export function AdminUserTable({
                             </span>
                           </div>
                         </div>
-                      </TableCell>
+                      </th>
                       <TableCell className="text-muted-foreground text-sm">
                         {user.email}
                       </TableCell>
                       <TableCell>
                         <Badge variant={badgeInfo.variant} className="gap-1">
-                          {user.role === "ADMIN" && <ShieldAlert className="h-3 w-3" />}
-                          {user.role === "EDITOR" && <ShieldCheck className="h-3 w-3" />}
-                          {user.role === "READER" && <Shield className="h-3 w-3" />}
+                          {user.role === "ADMIN" && <ShieldAlert className="h-3 w-3" aria-hidden="true" />}
+                          {user.role === "EDITOR" && <ShieldCheck className="h-3 w-3" aria-hidden="true" />}
+                          {user.role === "READER" && <Shield className="h-3 w-3" aria-hidden="true" />}
                           {badgeInfo.label}
                         </Badge>
                       </TableCell>
@@ -289,7 +306,10 @@ export function AdminUserTable({
                                 handleRoleChange(user.id, val as UserRole)
                               }
                             >
-                              <SelectTrigger className="w-[120px] h-8 text-xs">
+                              <SelectTrigger
+                                aria-label={`Change role for ${user.name ?? user.email}`}
+                                className="w-[120px] h-8 text-xs"
+                              >
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent align="end">

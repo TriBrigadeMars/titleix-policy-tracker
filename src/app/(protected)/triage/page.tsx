@@ -1,4 +1,9 @@
+import type { Metadata } from "next";
 import { TriageDashboard } from "@/components/triage-dashboard";
+
+export const metadata: Metadata = {
+  title: "Editor Triage",
+};
 import {
   getInstrumentsForTriage,
   getIssueTags,

@@ -198,15 +198,18 @@ export function InstrumentTriageEditor({
           </div>
           <DialogTitle className="text-xl mt-1">{instrument.title}</DialogTitle>
           <DialogDescription>
-            {instrument.sourceUrl && (
+            {instrument.sourceUrl ? (
               <a
                 href={instrument.sourceUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-blue-600 hover:underline inline-flex items-center gap-1 text-xs mt-1"
+                aria-label={`Official source for ${instrument.identifier} (opens in new tab)`}
+                className="text-primary hover:underline inline-flex items-center gap-1 text-xs mt-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                Official Source <ExternalLink className="h-3 w-3" />
+                Official Source <ExternalLink className="h-3 w-3" aria-hidden="true" />
               </a>
+            ) : (
+              "Review Title IX relevance, confidence, issue tags, and editorial notes."
             )}
           </DialogDescription>
         </DialogHeader>
@@ -223,13 +226,13 @@ export function InstrumentTriageEditor({
         <div className="space-y-6 py-2">
           {/* Title IX Relevance & Confidence */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border rounded-md p-4 bg-card">
-            <div className="space-y-2">
+            <fieldset className="space-y-2">
               <div className="flex items-center justify-between">
-                <Label className="text-sm font-semibold">Title IX Relevance</Label>
+                <legend className="text-sm font-semibold">Title IX Relevance</legend>
                 {currentTriageStatus === "UNREVIEWED" && (
                   <Badge
                     variant="outline"
-                    className="border-amber-500/50 text-amber-600 dark:text-amber-400 text-[10px] px-1.5 py-0"
+                    className="border-amber-500/50 text-amber-700 dark:text-amber-300 text-[10px] px-1.5 py-0"
                   >
                     Unreviewed
                   </Badge>
@@ -239,15 +242,17 @@ export function InstrumentTriageEditor({
                 <Button
                   type="button"
                   size="sm"
+                  aria-pressed={currentTriageStatus === "RELEVANT"}
                   variant={currentTriageStatus === "RELEVANT" ? "default" : "outline"}
                   onClick={() => setCurrentTriageStatus("RELEVANT")}
-                  className={currentTriageStatus === "RELEVANT" ? "bg-emerald-600 hover:bg-emerald-700 text-white" : ""}
+                  className={currentTriageStatus === "RELEVANT" ? "bg-emerald-700 hover:bg-emerald-800 text-white" : ""}
                 >
                   Relevant
                 </Button>
                 <Button
                   type="button"
                   size="sm"
+                  aria-pressed={currentTriageStatus === "NOT_RELEVANT"}
                   variant={currentTriageStatus === "NOT_RELEVANT" ? "default" : "outline"}
                   onClick={() => setCurrentTriageStatus("NOT_RELEVANT")}
                   className={currentTriageStatus === "NOT_RELEVANT" ? "bg-zinc-700 hover:bg-zinc-800 text-white" : ""}
@@ -257,6 +262,7 @@ export function InstrumentTriageEditor({
                 <Button
                   type="button"
                   size="sm"
+                  aria-pressed={currentTriageStatus === "UNREVIEWED"}
                   variant={currentTriageStatus === "UNREVIEWED" ? "secondary" : "ghost"}
                   onClick={() => setCurrentTriageStatus("UNREVIEWED")}
                   className="text-xs"
@@ -267,7 +273,7 @@ export function InstrumentTriageEditor({
               <p className="text-xs text-muted-foreground">
                 Determines if this instrument appears in Title IX comparison views.
               </p>
-            </div>
+            </fieldset>
 
             <div className="space-y-2">
               <Label htmlFor="confidence-input" className="text-sm font-semibold">
@@ -313,8 +319,8 @@ export function InstrumentTriageEditor({
           </div>
 
           {/* Issue Tags */}
-          <div className="space-y-2">
-            <Label className="text-sm font-semibold">Applicable Issue Tags</Label>
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-semibold">Applicable Issue Tags</legend>
             <p className="text-xs text-muted-foreground">
               Select all matrix issue categories that this instrument impacts:
             </p>
@@ -325,8 +331,9 @@ export function InstrumentTriageEditor({
                   <button
                     key={tag.id}
                     type="button"
+                    aria-pressed={checked}
                     onClick={() => toggleTag(tag.id)}
-                    className={`inline-flex items-center px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
+                    className={`inline-flex items-center px-3 py-1.5 rounded-full text-xs font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
                       checked
                         ? "bg-primary text-primary-foreground border-primary"
                         : "bg-background text-foreground border-input hover:bg-muted"
@@ -337,21 +344,23 @@ export function InstrumentTriageEditor({
                 );
               })}
             </div>
-          </div>
+          </fieldset>
 
           {error && (
-            <div className="text-sm text-destructive font-medium">{error}</div>
+            <div role="alert" className="text-sm text-destructive font-medium">
+              {error}
+            </div>
           )}
 
           <a
             href={publicHref}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-sm text-blue-600 hover:underline inline-flex items-center gap-1"
+            className="text-sm text-primary hover:underline inline-flex items-center gap-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             Open public cell
-            {firstSelectedSlug ? ` (${firstSelectedSlug})` : ""}{" "}
-            <ExternalLink className="h-3.5 w-3.5" />
+            {firstSelectedSlug ? ` (${firstSelectedSlug})` : ""} (opens in new tab){" "}
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
 
           <div className="flex justify-end gap-2 pt-2 border-t">
@@ -374,24 +383,30 @@ export function InstrumentTriageEditor({
           {/* Instrument Notes Section */}
           <div className="pt-4 border-t space-y-4">
             <div>
-              <h4 className="text-sm font-semibold">Instrument Notes & Editorial Log</h4>
+              <h3 className="text-sm font-semibold">Instrument Notes &amp; Editorial Log</h3>
               <p className="text-xs text-muted-foreground">
                 Triage rationales, verification observations, or research notes.
               </p>
             </div>
 
             {noteError && (
-              <div className="text-xs text-destructive font-medium">{noteError}</div>
+              <div role="alert" className="text-xs text-destructive font-medium">
+                {noteError}
+              </div>
             )}
 
             <div className="space-y-2">
+              <Label htmlFor="new-instrument-note" className="sr-only">
+                Add editorial note
+              </Label>
               <Textarea
+                id="new-instrument-note"
                 placeholder="Add an editorial note about this instrument..."
                 value={newNoteBody}
                 onChange={(e) => setNewNoteBody(e.target.value)}
                 maxLength={INSTRUMENT_NOTE_MAX_LENGTH}
                 rows={3}
-                className="text-sm"
+                className="paragraph-text text-sm"
               />
               <div className="flex justify-between items-center text-xs text-muted-foreground">
                 <span>
@@ -404,7 +419,7 @@ export function InstrumentTriageEditor({
                   disabled={!newNoteBody.trim() || isAddingNote}
                   className="h-8 gap-1"
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   {isAddingNote ? "Adding..." : "Add Note"}
                 </Button>
               </div>
@@ -432,13 +447,13 @@ export function InstrumentTriageEditor({
                           className="h-6 w-6 text-muted-foreground hover:text-destructive"
                           onClick={() => handleDeleteNote(note.id)}
                           disabled={deletingNoteId === note.id}
-                          aria-label="Delete note"
+                          aria-label={`Delete note by ${note.author?.name ?? "an editor"} from ${formatDate(note.createdAt)}`}
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         </Button>
                       </div>
                     </div>
-                    <div className="whitespace-pre-wrap text-foreground">
+                    <div className="paragraph-text whitespace-pre-wrap text-foreground">
                       {note.body}
                     </div>
                   </div>

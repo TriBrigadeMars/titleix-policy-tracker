@@ -2,7 +2,9 @@ import {
   app,
   BrowserWindow,
   dialog,
+  ipcMain,
   Menu,
+  nativeTheme,
   protocol,
   safeStorage,
   screen,
@@ -62,6 +64,7 @@ import {
 import { resolveInitialBounds, type WindowBounds } from "./window-state";
 import { describeSkipReason } from "./update-policy";
 import { initAutoUpdates, resolveUpdatePlan } from "./updater";
+import { listSystemFonts } from "./system-fonts";
 
 export const MIN_ZOOM_FACTOR = 0.5;
 export const MAX_ZOOM_FACTOR = 3.0;
@@ -407,6 +410,59 @@ function buildAppMenu(): Menu {
   return Menu.buildFromTemplate(template);
 }
 
+function getAppearanceSettingsFilePath(): string {
+  return path.join(app.getPath("userData"), "appearance-settings.json");
+}
+
+const MAX_APPEARANCE_PAYLOAD_BYTES = 256 * 1024;
+
+function registerAppearanceIpcHandlers(): void {
+  ipcMain.handle("desktop:list-system-fonts", async () => {
+    return listSystemFonts();
+  });
+
+  ipcMain.handle("desktop:load-appearance-settings", async () => {
+    try {
+      const filePath = getAppearanceSettingsFilePath();
+      if (!fs.existsSync(filePath)) return null;
+      const stat = fs.statSync(filePath);
+      if (stat.size > MAX_APPEARANCE_PAYLOAD_BYTES) return null;
+      const raw = fs.readFileSync(filePath, "utf8");
+      const parsed = JSON.parse(raw) as { colorScheme?: unknown };
+      if (
+        parsed.colorScheme === "light" ||
+        parsed.colorScheme === "dark" ||
+        parsed.colorScheme === "system"
+      ) {
+        nativeTheme.themeSource = parsed.colorScheme;
+      }
+      return raw;
+    } catch {
+      return null;
+    }
+  });
+
+  ipcMain.handle("desktop:save-appearance-settings", async (_event, raw: unknown) => {
+    if (typeof raw !== "string" || raw.length > MAX_APPEARANCE_PAYLOAD_BYTES) {
+      return false;
+    }
+    try {
+      const parsed = JSON.parse(raw) as { colorScheme?: unknown };
+      if (
+        parsed.colorScheme === "light" ||
+        parsed.colorScheme === "dark" ||
+        parsed.colorScheme === "system"
+      ) {
+        nativeTheme.themeSource = parsed.colorScheme;
+      }
+      fs.writeFileSync(getAppearanceSettingsFilePath(), raw, "utf8");
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
 function getWindowStateFilePath(): string {
   return path.join(app.getPath("userData"), "window-state.json");
 }
@@ -647,7 +703,8 @@ if (gotSingleInstanceLock) {
         });
       } catch (err) {
         console.error("Failed to start local server:", err);
-        createMainWindow();
+        registerAppearanceIpcHandlers();
+    createMainWindow();
         if (mainWindow && !mainWindow.isDestroyed()) {
           renderFatalErrorCard(
             mainWindow,
@@ -659,6 +716,7 @@ if (gotSingleInstanceLock) {
       }
     }
 
+    registerAppearanceIpcHandlers();
     createMainWindow();
 
     // WP-15A: background update check, started only for signed packaged builds.

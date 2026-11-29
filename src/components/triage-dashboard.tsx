@@ -82,7 +82,7 @@ export function TriageDashboard({
     : -1;
 
   return (
-    <main className="container mx-auto py-8 px-4 space-y-6">
+    <main id="main-content" tabIndex={-1} className="container mx-auto py-8 px-4 pb-20 space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Editor Triage</h1>
@@ -90,10 +90,11 @@ export function TriageDashboard({
             Review ingested legislation and regulations, tag Title IX relevance, and assign matrix issue tags.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Quick triage queue filters">
           <Button
             type="button"
             size="sm"
+            aria-pressed={filters.relevance === "unreviewed"}
             variant={filters.relevance === "unreviewed" ? "default" : "outline"}
             onClick={() => updateFilter({ relevance: "unreviewed" })}
           >
@@ -102,6 +103,7 @@ export function TriageDashboard({
           <Button
             type="button"
             size="sm"
+            aria-pressed={filters.relevance === "relevant_untagged"}
             variant={
               filters.relevance === "relevant_untagged" ? "default" : "outline"
             }
@@ -116,14 +118,15 @@ export function TriageDashboard({
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base font-semibold flex items-center gap-2">
-            <Filter className="h-4 w-4" /> Filter Instruments
+            <Filter className="h-4 w-4" aria-hidden="true" />
+            <h2>Filter Instruments</h2>
           </CardTitle>
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             {/* Relevance Filter */}
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">
+              <label htmlFor="triage-filter-relevance" className="text-xs font-medium text-muted-foreground">
                 Relevance Status
               </label>
               <Select
@@ -132,7 +135,7 @@ export function TriageDashboard({
                   updateFilter({ relevance: val as TriageQuery["relevance"] })
                 }
               >
-                <SelectTrigger>
+                <SelectTrigger id="triage-filter-relevance">
                   <SelectValue placeholder="Select relevance" />
                 </SelectTrigger>
                 <SelectContent>
@@ -147,7 +150,7 @@ export function TriageDashboard({
 
             {/* Jurisdiction Filter */}
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">
+              <label htmlFor="triage-filter-jurisdiction" className="text-xs font-medium text-muted-foreground">
                 Jurisdiction
               </label>
               <Select
@@ -158,7 +161,7 @@ export function TriageDashboard({
                   })
                 }
               >
-                <SelectTrigger>
+                <SelectTrigger id="triage-filter-jurisdiction">
                   <SelectValue placeholder="All Jurisdictions" />
                 </SelectTrigger>
                 <SelectContent className="max-h-60">
@@ -174,7 +177,7 @@ export function TriageDashboard({
 
             {/* Status Filter */}
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">
+              <label htmlFor="triage-filter-status" className="text-xs font-medium text-muted-foreground">
                 Legislative Status
               </label>
               <Select
@@ -188,7 +191,7 @@ export function TriageDashboard({
                   })
                 }
               >
-                <SelectTrigger>
+                <SelectTrigger id="triage-filter-status">
                   <SelectValue placeholder="All Statuses" />
                 </SelectTrigger>
                 <SelectContent>
@@ -210,7 +213,7 @@ export function TriageDashboard({
       {/* Instruments List */}
       <div className="space-y-4">
         <div className="flex items-center justify-between text-sm text-muted-foreground">
-          <span>
+          <span aria-live="polite" aria-atomic="true">
             Showing <strong className="text-foreground">{instruments.length}</strong> instruments
             {isPending && <span className="ml-2 italic">(Updating...)</span>}
           </span>
@@ -258,16 +261,16 @@ export function TriageDashboard({
                         {status === "UNREVIEWED" ? (
                           <Badge
                             variant="outline"
-                            className="border-amber-500/50 text-amber-600 dark:text-amber-400 gap-1"
+                            className="border-amber-500/50 text-amber-700 dark:text-amber-300 gap-1"
                           >
-                            <HelpCircle className="h-3 w-3" /> Unreviewed
+                            <HelpCircle className="h-3 w-3" aria-hidden="true" /> Unreviewed
                           </Badge>
                         ) : status === "RELEVANT" ? (
                           <Badge
                             variant="secondary"
                             className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 gap-1"
                           >
-                            <CheckCircle className="h-3 w-3" /> Title IX Relevant
+                            <CheckCircle className="h-3 w-3" aria-hidden="true" /> Title IX Relevant
                             {inst.relevanceConfidence !== null &&
                               ` (${inst.relevanceConfidence}%)`}
                           </Badge>
@@ -276,7 +279,7 @@ export function TriageDashboard({
                             variant="secondary"
                             className="bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 gap-1"
                           >
-                            <XCircle className="h-3 w-3" /> Not Relevant
+                            <XCircle className="h-3 w-3" aria-hidden="true" /> Not Relevant
                             {inst.relevanceConfidence !== null &&
                               ` (${inst.relevanceConfidence}%)`}
                           </Badge>
@@ -284,7 +287,7 @@ export function TriageDashboard({
 
                         {hasNotes && (
                           <span className="inline-flex items-center gap-1 text-xs text-muted-foreground ml-auto sm:ml-0">
-                            <FileText className="h-3.5 w-3.5" />
+                            <FileText className="h-3.5 w-3.5" aria-hidden="true" />
                             {inst.notes?.length} note{inst.notes?.length === 1 ? "" : "s"}
                           </span>
                         )}
@@ -297,7 +300,7 @@ export function TriageDashboard({
 
                       {/* Raw Summary if available */}
                       {inst.rawSummary && (
-                        <p className="text-xs text-muted-foreground line-clamp-2">
+                        <p className="paragraph-text text-xs text-muted-foreground line-clamp-2">
                           {inst.rawSummary}
                         </p>
                       )}
@@ -331,20 +334,22 @@ export function TriageDashboard({
                     {/* Actions */}
                     <div className="flex sm:flex-col items-center sm:items-end gap-2 shrink-0 self-end sm:self-start">
                       <Button
+                        type="button"
                         size="sm"
                         onClick={() => setEditingInstrument(inst)}
                         className="gap-1.5"
                       >
-                        <Pencil className="h-3.5 w-3.5" /> Triage
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Triage
                       </Button>
                       {inst.sourceUrl && (
                         <a
                           href={inst.sourceUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="text-xs text-blue-600 hover:underline inline-flex items-center gap-1"
+                          aria-label={`Official source for ${inst.identifier} (opens in new tab)`}
+                          className="text-xs text-primary hover:underline inline-flex items-center gap-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
-                          Source <ExternalLink className="h-3 w-3" />
+                          Source <ExternalLink className="h-3 w-3" aria-hidden="true" />
                         </a>
                       )}
                     </div>
