@@ -11,7 +11,7 @@ import { NextResponse, type NextRequest } from "next/server";
  * database (Prisma adapter), and the edge runtime cannot reach it.
  */
 
-const PUBLIC_PREFIXES = ["/sign-in", "/heatmap", "/api/auth"];
+const PUBLIC_PREFIXES = ["/sign-in", "/heatmap", "/api/auth", "/api/geo/tiles/"];
 
 /**
  * Exact paths that are public. The comparison matrix lives at `/`, so this is

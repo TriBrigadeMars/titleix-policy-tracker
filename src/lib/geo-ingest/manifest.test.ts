@@ -10,15 +10,21 @@ import {
 } from "./manifest";
 
 const EXPECTED_SLUGS = [
+  "cejst-pedp",
   "chr-2025",
+  "city-health-dashboard",
   "clery-ipeds",
   "crdc-lea",
+  "eji-2024",
   "fbi-cde",
+  "hrsa-hpsa",
   "nisvs-2016-17",
   "ocr-pending",
   "svi-2022",
   "yrbss",
 ];
+
+const NON_REDISTRIBUTABLE = new Set(["chr-2025", "city-health-dashboard"]);
 
 function base(): Record<string, unknown> {
   return {
@@ -60,7 +66,7 @@ function withMetric(patch: Record<string, unknown>): Record<string, unknown> {
 describe("checked-in datasets/*.json manifests", () => {
   const all = loadAllGeoManifests();
 
-  it("loads all eight Phase 1 manifests and each slug matches its file name", () => {
+  it("loads all twelve checked-in manifests and each slug matches its file name", () => {
     expect([...all.keys()]).toEqual(EXPECTED_SLUGS);
   });
 
@@ -77,9 +83,12 @@ describe("checked-in datasets/*.json manifests", () => {
 
   it("records the dataset-level facts the blueprint requires", () => {
     expect(all.get("chr-2025")!.redistributable).toBe(false);
-    for (const slug of EXPECTED_SLUGS.filter((s) => s !== "chr-2025")) {
+    expect(all.get("city-health-dashboard")!.redistributable).toBe(false);
+    for (const slug of EXPECTED_SLUGS.filter((s) => !NON_REDISTRIBUTABLE.has(s))) {
       expect(all.get(slug)!.redistributable, slug).toBe(true);
     }
+    expect(all.get("cejst-pedp")!.isCommunityMirror).toBe(true);
+    expect(all.get("cejst-pedp")!.frozenAt).toBe("2025-01-22T00:00:00.000Z");
     expect(all.get("ocr-pending")!.frozenAt).toBe("2025-01-14T00:00:00.000Z");
     expect(all.get("crdc-lea")!.pillars).toEqual(["title_ix", "title_vi", "ada_504"]);
     expect(all.get("crdc-lea")!.defaultScale).toBe("LEA");

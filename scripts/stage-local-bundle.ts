@@ -82,6 +82,12 @@ function stageLocalBundle(): void {
     path.join(root, "prisma", "fixtures"),
     path.join(outDir, "prisma", "fixtures")
   );
+  // Static .pmtiles layers served by /api/geo/tiles. Optional: absent in a
+  // fresh checkout until the geo build step has produced tiles.
+  copyDirRecursive(
+    path.join(root, "data", "geo"),
+    path.join(outDir, "data", "geo")
+  );
 
   // Ensure @electric-sql/pglite and pglite-prisma-adapter are present in
   // standalone node_modules. For pglite, a copy inside `.next/standalone` may

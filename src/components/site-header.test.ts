@@ -8,8 +8,16 @@ const { auth, signIn, signOut } = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => ({ auth, signIn, signOut }));
 
-import type { ReactElement, ReactNode } from "react";
+const { usePathname } = vi.hoisted(() => ({ usePathname: vi.fn(() => "/") }));
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  usePathname,
+}));
+
+import { createElement, type ReactElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { signOutAction } from "@/app/auth-actions";
+import { PrimaryNavLinks, isNavActive } from "./primary-nav-links";
 import { SiteHeader } from "./site-header";
 
 const ADMIN_SESSION = {
@@ -98,5 +106,65 @@ describe("SiteHeader", () => {
     );
     expect(hrefs).toContain("/sign-in");
     expect(forms(tree)).toHaveLength(0);
+  });
+});
+
+function navProps(tree: ReactNode) {
+  const nav = elements(tree).find((el) => el.type === PrimaryNavLinks);
+  expect(nav).toBeDefined();
+  return nav!.props as { isSignedIn?: boolean; isEditor: boolean; isAdmin: boolean };
+}
+
+function renderNav(pathname: string, props: { isSignedIn?: boolean; isEditor?: boolean; isAdmin?: boolean }) {
+  usePathname.mockReturnValue(pathname);
+  return renderToStaticMarkup(
+    createElement(PrimaryNavLinks, { isEditor: false, isAdmin: false, ...props })
+  );
+}
+
+describe("SiteHeader → PrimaryNavLinks", () => {
+  it("marks the nav as signed in when a session exists", async () => {
+    vi.stubEnv("TITLEIX_LOCAL_MODE", "");
+    expect(navProps(await SiteHeader()).isSignedIn).toBe(true);
+  });
+
+  it("marks the nav as signed out for anonymous visitors", async () => {
+    vi.stubEnv("TITLEIX_LOCAL_MODE", "");
+    auth.mockResolvedValue(null);
+    const props = navProps(await SiteHeader());
+    expect(props.isSignedIn).toBe(false);
+    expect(props.isEditor).toBe(false);
+    expect(props.isAdmin).toBe(false);
+  });
+});
+
+describe("PrimaryNavLinks", () => {
+  it("shows the Library link only when signed in", () => {
+    expect(renderNav("/", { isSignedIn: true })).toContain('href="/library"');
+    expect(renderNav("/", { isSignedIn: false })).not.toContain('href="/library"');
+    expect(renderNav("/", {})).not.toContain("Library");
+  });
+
+  it("highlights Library on nested document routes", () => {
+    const html = renderNav("/library/abc123", { isSignedIn: true });
+    expect(html).toMatch(/<a[^>]*href="\/library"[^>]*aria-current="page"|<a[^>]*aria-current="page"[^>]*href="\/library"/);
+    // Comparison ("/") is not active on a sub-route.
+    expect(html).not.toMatch(/<a[^>]*href="\/"[^>]*aria-current="page"/);
+  });
+
+  it("keeps Comparison exact-match only", () => {
+    const html = renderNav("/", { isSignedIn: true });
+    expect(html).toMatch(/<a[^>]*href="\/"[^>]*aria-current="page"|<a[^>]*aria-current="page"[^>]*href="\/"/);
+    expect((html.match(/aria-current="page"/g) ?? []).length).toBe(1);
+  });
+
+  it("uses prefix-aware matching without false prefixes", () => {
+    expect(isNavActive("/library", "/library")).toBe(true);
+    expect(isNavActive("/library/abc", "/library")).toBe(true);
+    expect(isNavActive("/libraryx", "/library")).toBe(false);
+    expect(isNavActive("/admin/users", "/admin")).toBe(true);
+    expect(isNavActive("/heatmap", "/")).toBe(false);
+    expect(isNavActive("/", "/")).toBe(true);
+    expect(isNavActive(null, "/")).toBe(false);
   });
 });

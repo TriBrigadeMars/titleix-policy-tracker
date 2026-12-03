@@ -1,0 +1,50 @@
+{
+  "slug": "city-health-dashboard",
+  "name": "City Health Dashboard (city and census tract)",
+  "sourceAgency": "NYU Grossman School of Medicine, Department of Population Health (City Health Dashboard)",
+  "sourceUrl": "https://www.cityhealthdashboard.com/",
+  "license": "City Health Dashboard terms of use; data requested with a per-user API token. Not cleared for redistribution.",
+  "redistributable": false,
+  "description": "City- and tract-level health and social-determinant estimates for large U.S. cities.",
+  "defaultScale": "PLACE",
+  "pillars": ["title_ix"],
+  "metrics": [
+    {
+      "code": "frequent_mental_distress",
+      "label": "Frequent mental distress",
+      "unit": "percent of adults",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": true,
+      "interpretation": "Modeled share of adults reporting 14+ mentally unhealthy days in the past month. Model-based small-area estimate; compare CIs before claiming differences.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": "Frequent mental distress"
+    },
+    {
+      "code": "uninsured",
+      "label": "Uninsured",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": true,
+      "interpretation": "Share of residents without health insurance (survey estimate).",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "Uninsured"
+    },
+    {
+      "code": "racial_ethnic_segregation",
+      "label": "Neighborhood racial/ethnic segregation",
+      "unit": "index",
+      "measureType": "COMPOSITE_INDEX",
+      "higherIsWorse": true,
+      "interpretation": "Segregation index; higher means more residential segregation. Context, not a measure of violence.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "Neighborhood racial/ethnic segregation"
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "Fetched with the operator's own CITY_HEALTH_DASHBOARD_TOKEN (never stored in release metadata) or parsed from a user-downloaded export. Excluded from desktop data packs (redistributable=false). Only total-population rows are kept. Verify metric names and column headers against the current Dashboard data dictionary before release.",
+  "release": { "label": "current", "vintage": "2020", "releasedAt": null }
+}

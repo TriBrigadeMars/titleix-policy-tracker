@@ -9,7 +9,15 @@ vi.mock("@/components/public-data-freshness", () => ({ PublicDataFreshness: () =
 
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { StateHeatmap, buildGeoModel, buildPolicyModel, heatmapHref } from "./state-heatmap";
+import {
+  StateHeatmap,
+  buildGeoModel,
+  buildPolicyModel,
+  heatmapHref,
+  parseHeatmapMode,
+  parseNationBaseline,
+} from "./state-heatmap";
+import { buildTileUrl, detectWebGL, tileLayerForScale } from "./maplibre-drilldown";
 import { GeoDetailBody } from "./geo-detail-drawer";
 import { filterRows, sortRows, type GeoTableRow } from "./geo-data-table";
 import { buildStateSummary, REPORTED_INCIDENT_NOTICE } from "@/lib/geo/queries";
@@ -77,6 +85,19 @@ describe("heatmapHref", () => {
     expect(heatmapHref(FILTERED, { m: "m1", sel: "CA" })).toBe("/heatmap?st=passed&m=m1&sel=CA");
     expect(heatmapHref(FILTERED, { m: "policy" })).toBe("/heatmap?st=passed");
     expect(heatmapHref(undefined, { sel: "<script>" })).toBe("/heatmap?sel=%3Cscript%3E");
+  });
+
+  it("keeps active filters when switching to bivariate / drill-down or a state baseline", () => {
+    expect(heatmapHref(FILTERED, { mode: "bivariate" })).toBe("/heatmap?st=passed&mode=bivariate");
+    expect(heatmapHref(FILTERED, { mode: "drilldown", nb: "state", sel: "CA" })).toBe(
+      "/heatmap?st=passed&sel=CA&mode=drilldown&nb=state"
+    );
+    expect(heatmapHref(FILTERED, { mode: "policy", nb: "nation" })).toBe("/heatmap?st=passed");
+    expect(parseHeatmapMode("bivariate")).toBe("bivariate");
+    expect(parseHeatmapMode("drilldown")).toBe("drilldown");
+    expect(parseHeatmapMode("nope")).toBeNull();
+    expect(parseNationBaseline("state")).toBe("state");
+    expect(parseNationBaseline(null)).toBe("nation");
   });
 });
 
@@ -196,6 +217,27 @@ describe("StateHeatmap SSR markup", () => {
     expect(html).not.toContain("About reported incidents");
   });
 
+  it("renders the mode switcher and nation/state baseline when geo overlays are on", () => {
+    const html = renderToStaticMarkup(
+      createElement(StateHeatmap, {
+        summaries: SUMMARIES,
+        freshness: FRESHNESS,
+        viewState: FILTERED,
+        geoEnabled: true,
+        metricOptions: [],
+        initialMode: "bivariate",
+        initialBaseline: "state",
+      })
+    );
+    expect(html).toContain('data-mode="bivariate"');
+    expect(html).toContain('data-mode="drilldown"');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain("Within state");
+    expect(html).toContain('value="state"');
+    expect(html).toContain("Loading bivariate options");
+    expect(html).not.toContain('href="#geo-data-table"');
+  });
+
   it("opens the details panel for ?sel= with a filter-preserving Compare in Matrix link", () => {
     const html = renderToStaticMarkup(
       createElement(StateHeatmap, { summaries: SUMMARIES, freshness: FRESHNESS, viewState: FILTERED, selected: "CA" })
@@ -206,6 +248,30 @@ describe("StateHeatmap SSR markup", () => {
     expect(html).toContain(`href="${compare.replace(/&/g, "&amp;")}"`);
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('aria-current="true"');
+  });
+});
+
+describe("maplibre drill-down helpers", () => {
+  it("builds same-origin tile URLs with no hardcoded tile hosts", () => {
+    expect(buildTileUrl("https://tracker.example", "COUNTY")).toBe(
+      "https://tracker.example/api/geo/tiles/county/{z}/{x}/{y}"
+    );
+    expect(buildTileUrl("https://tracker.example/", "TRACT")).toBe(
+      "https://tracker.example/api/geo/tiles/tract/{z}/{x}/{y}"
+    );
+    expect(buildTileUrl("https://x.test", "../evil")).toBe("https://x.test/api/geo/tiles/..%2Fevil/{z}/{x}/{y}");
+    expect(tileLayerForScale("COUNTY")).toBe("county");
+  });
+
+  it("detects missing WebGL without throwing", () => {
+    expect(detectWebGL(null)).toBe(false);
+    expect(
+      detectWebGL({
+        createElement: () => {
+          throw new Error("no canvas");
+        },
+      })
+    ).toBe(false);
   });
 });
 

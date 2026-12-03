@@ -1,0 +1,61 @@
+{
+  "slug": "eji-2024",
+  "name": "CDC/ATSDR Environmental Justice Index 2024 (census tract)",
+  "sourceAgency": "CDC/ATSDR Geospatial Research, Analysis, and Services Program",
+  "sourceUrl": "https://www.atsdr.cdc.gov/placeandhealth/eji/index.html",
+  "license": "Public domain (U.S. federal government work); cite CDC/ATSDR EJI 2024",
+  "redistributable": true,
+  "description": "Census-tract percentile rankings of cumulative environmental, social and health burden, overall and by module.",
+  "defaultScale": "TRACT",
+  "pillars": ["title_ix", "title_vi"],
+  "metrics": [
+    {
+      "code": "eji_overall",
+      "label": "EJI overall percentile ranking",
+      "unit": "percentile (0-1)",
+      "measureType": "COMPOSITE_INDEX",
+      "higherIsWorse": true,
+      "interpretation": "Percentile rank among U.S. census tracts; higher means greater cumulative environmental-justice burden. Context for need, not a measure of violence.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": "RPL_EJI"
+    },
+    {
+      "code": "eji_environmental_burden",
+      "label": "EJI environmental burden module",
+      "unit": "percentile (0-1)",
+      "measureType": "COMPOSITE_INDEX",
+      "higherIsWorse": true,
+      "interpretation": "Percentile rank among U.S. census tracts; higher means more environmental burden.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "RPL_EBM"
+    },
+    {
+      "code": "eji_social_vulnerability",
+      "label": "EJI social vulnerability module",
+      "unit": "percentile (0-1)",
+      "measureType": "COMPOSITE_INDEX",
+      "higherIsWorse": true,
+      "interpretation": "Percentile rank among U.S. census tracts; higher means more social vulnerability.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "RPL_SVM"
+    },
+    {
+      "code": "eji_health_vulnerability",
+      "label": "EJI health vulnerability module",
+      "unit": "percentile (0-1)",
+      "measureType": "COMPOSITE_INDEX",
+      "higherIsWorse": true,
+      "interpretation": "Percentile rank among U.S. census tracts; higher means more health vulnerability.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "RPL_HVM"
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "Parsed from the EJI 2024 tract CSV or the CDC ArcGIS service (attributes only; geometry comes from the canonical Census boundary vintage). -999 cells are stored as NOT_REPORTED with a NULL value. Verify RPL_* column names against the EJI 2024 data dictionary before release.",
+  "release": { "label": "2024", "vintage": "2020", "releasedAt": null }
+}

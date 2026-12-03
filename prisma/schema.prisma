@@ -67,6 +67,9 @@ model User {
   savedViews           SavedView[]
   policyCodings        PolicyCoding[]
   featureConfigUpdates AppFeatureConfig[]
+  archivedDocuments    ArchivedDocument[]
+  documentCollections  DocumentCollection[]
+  fetchHostPolicyEdits FetchHostPolicy[]
 
   @@map("users")
 }
@@ -90,6 +93,7 @@ model Jurisdiction {
   instruments   Instrument[]
   cellNotes     CellNote[]
   policyCodings PolicyCoding[]
+  documents     DocumentJurisdiction[]
 
   @@map("jurisdictions")
 }
@@ -212,6 +216,7 @@ model IssueTag {
 
   instrumentTags InstrumentIssueTag[]
   cellNotes      CellNote[]
+  documents      DocumentIssueTag[]
 
   @@index([pillarId, parentId])
   @@map("issue_tags")
@@ -247,6 +252,7 @@ model Instrument {
   issueTags    InstrumentIssueTag[]
   notes        InstrumentNote[]
   pillars      InstrumentPillar[]
+  documents    DocumentInstrument[]
 
   @@unique([jurisdictionId, type, identifier])
   @@unique([source, sourceId])
@@ -443,6 +449,7 @@ model GeoUnit {
   observations  GeoObservation[]
   crosswalkFrom GeoCrosswalk[]   @relation("CrosswalkFrom")
   crosswalkTo   GeoCrosswalk[]   @relation("CrosswalkTo")
+  documents     DocumentGeoRef[]
 
   @@unique([scale, code, vintage])
   @@index([scale, stateCode])
@@ -586,4 +593,256 @@ model PolicyCoding {
   @@unique([jurisdictionId, pillarId, domain])
   @@index([pillarId, domain])
   @@map("policy_codings")
+}
+
+// ── Document vault ("Library") ─────────────────────────────
+//
+// Content-addressed blobs + versioned documents + page/~8 KB text chunks with
+// a STORED generated tsvector (GIN). Migration
+// 20261203030000_document_vault_and_fetch_policy owns the generated-column
+// expression and GIN index; it needs no extension, so it runs on PGlite.
+
+enum DocumentKind {
+  BILL_TEXT
+  STATUTE
+  REGULATION
+  GUIDANCE
+  COURT_FILING
+  FISCAL_NOTE
+  REPORT
+  OTHER
+
+  @@map("document_kind")
+}
+
+enum DocVisibility {
+  PRIVATE
+  INTERNAL
+  PUBLIC
+
+  @@map("doc_visibility")
+}
+
+enum ExtractionStatus {
+  PENDING
+  EXTRACTED
+  NO_TEXT_LAYER
+  FAILED
+
+  @@map("extraction_status")
+}
+
+enum BlobStorageKind {
+  FS
+  S3
+
+  @@map("blob_storage_kind")
+}
+
+/// Content-addressed bytes. Many versions (across documents) may share one blob.
+model StoredBlob {
+  sha256           String          @id
+  sizeBytes        Int             @map("size_bytes")
+  mimeType         String          @map("mime_type")
+  storageKind      BlobStorageKind @default(FS) @map("storage_kind")
+  storageKey       String          @map("storage_key")
+  createdAt        DateTime        @default(now()) @map("created_at")
+  lastReferencedAt DateTime        @default(now()) @map("last_referenced_at")
+  deletedAt        DateTime?       @map("deleted_at")
+
+  versions DocumentVersion[]
+
+  @@map("stored_blobs")
+}
+
+model ArchivedDocument {
+  id               String        @id @default(cuid())
+  title            String
+  kind             DocumentKind
+  visibility       DocVisibility @default(INTERNAL)
+  source           String?
+  sourceId         String?       @map("source_id")
+  citation         String?
+  publishedAt      DateTime?     @map("published_at")
+  ownerId          String?       @map("owner_id")
+  /// Points at the latest DocumentVersion; kept as a plain column (no FK)
+  /// to avoid a document <-> version cycle.
+  currentVersionId String?       @map("current_version_id")
+  metadata         Json?
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+
+  owner           User?                    @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  versions        DocumentVersion[]
+  instruments     DocumentInstrument[]
+  jurisdictions   DocumentJurisdiction[]
+  issueTags       DocumentIssueTag[]
+  geoRefs         DocumentGeoRef[]
+  collectionItems DocumentCollectionItem[]
+
+  @@index([source, sourceId])
+  @@index([kind])
+  @@index([ownerId])
+  @@map("archived_documents")
+}
+
+model DocumentVersion {
+  id               String           @id @default(cuid())
+  documentId       String           @map("document_id")
+  versionNumber    Int              @map("version_number")
+  blobSha256       String           @map("blob_sha256")
+  requestUrl       String?          @map("request_url")
+  finalUrl         String?          @map("final_url")
+  httpStatus       Int?             @map("http_status")
+  etag             String?
+  retrievedAt      DateTime         @default(now()) @map("retrieved_at")
+  sniffedMime      String           @map("sniffed_mime")
+  /// Upstream-declared hash (e.g. LegiScan change_hash), not our sha256.
+  upstreamHash     String?          @map("upstream_hash")
+  extractionStatus ExtractionStatus @default(PENDING) @map("extraction_status")
+  pageCount        Int?             @map("page_count")
+  wordCount        Int?             @map("word_count")
+  createdAt        DateTime         @default(now()) @map("created_at")
+
+  document        ArchivedDocument         @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  blob            StoredBlob               @relation(fields: [blobSha256], references: [sha256])
+  chunks          DocumentTextChunk[]
+  collectionItems DocumentCollectionItem[]
+
+  @@unique([documentId, versionNumber])
+  @@index([blobSha256])
+  @@map("document_versions")
+}
+
+/// One page (or ~8 KB slice) of extracted text. `search_vector` is
+/// GENERATED ALWAYS AS (to_tsvector('english', content)) STORED with a GIN
+/// index, both defined in the migration SQL; never write it from Prisma.
+model DocumentTextChunk {
+  id           String                   @id @default(cuid())
+  versionId    String                   @map("version_id")
+  chunkIndex   Int                      @map("chunk_index")
+  pageNumber   Int?                     @map("page_number")
+  content      String                   @db.Text
+  searchVector Unsupported("tsvector")? @map("search_vector")
+
+  version DocumentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  @@unique([versionId, chunkIndex])
+  @@index([searchVector], map: "document_text_chunks_search_vector_idx", type: Gin)
+  @@map("document_text_chunks")
+}
+
+model DocumentInstrument {
+  documentId   String @map("document_id")
+  instrumentId String @map("instrument_id")
+
+  document   ArchivedDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  instrument Instrument       @relation(fields: [instrumentId], references: [id], onDelete: Cascade)
+
+  @@id([documentId, instrumentId])
+  @@index([instrumentId])
+  @@map("document_instruments")
+}
+
+model DocumentJurisdiction {
+  documentId     String @map("document_id")
+  jurisdictionId String @map("jurisdiction_id")
+
+  document     ArchivedDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  jurisdiction Jurisdiction     @relation(fields: [jurisdictionId], references: [id], onDelete: Cascade)
+
+  @@id([documentId, jurisdictionId])
+  @@index([jurisdictionId])
+  @@map("document_jurisdictions")
+}
+
+model DocumentIssueTag {
+  documentId String @map("document_id")
+  issueTagId String @map("issue_tag_id")
+
+  document ArchivedDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  issueTag IssueTag         @relation(fields: [issueTagId], references: [id], onDelete: Cascade)
+
+  @@id([documentId, issueTagId])
+  @@index([issueTagId])
+  @@map("document_issue_tags")
+}
+
+model DocumentGeoRef {
+  documentId String @map("document_id")
+  geoUnitId  String @map("geo_unit_id")
+
+  document ArchivedDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  geoUnit  GeoUnit          @relation(fields: [geoUnitId], references: [id], onDelete: Cascade)
+
+  @@id([documentId, geoUnitId])
+  @@index([geoUnitId])
+  @@map("document_geo_refs")
+}
+
+model DocumentCollection {
+  id          String        @id @default(cuid())
+  name        String
+  description String?
+  visibility  DocVisibility @default(PRIVATE)
+  ownerId     String        @map("owner_id")
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  owner User                     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  items DocumentCollectionItem[]
+
+  @@index([ownerId])
+  @@map("document_collections")
+}
+
+/// Pins an exact DocumentVersion so research packets stay reproducible.
+model DocumentCollectionItem {
+  id           String   @id @default(cuid())
+  collectionId String   @map("collection_id")
+  documentId   String   @map("document_id")
+  versionId    String   @map("version_id")
+  note         String?
+  sortOrder    Int      @default(0) @map("sort_order")
+  addedAt      DateTime @default(now()) @map("added_at")
+
+  collection DocumentCollection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  document   ArchivedDocument   @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version    DocumentVersion    @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  @@unique([collectionId, documentId, versionId])
+  @@index([documentId])
+  @@index([versionId])
+  @@map("document_collection_items")
+}
+
+// ── Upstream fetch policy & quotas ─────────────────────────
+
+/// Per-source, per-period (e.g. "2026-12") upstream API call budget.
+model ApiQuotaLedger {
+  id         String   @id @default(cuid())
+  source     String
+  periodKey  String   @map("period_key")
+  usedCount  Int      @default(0) @map("used_count")
+  limitCount Int      @map("limit_count")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@unique([source, periodKey])
+  @@map("api_quota_ledger")
+}
+
+/// Exact-host allowlist for server-side document fetches. Default rows are
+/// inserted by migration 20261203030000_document_vault_and_fetch_policy.
+model FetchHostPolicy {
+  id          String   @id @default(cuid())
+  host        String   @unique
+  allowed     Boolean  @default(true)
+  note        String?
+  updatedById String?  @map("updated_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("fetch_host_policies")
 }

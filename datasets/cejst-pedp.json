@@ -1,0 +1,50 @@
+{
+  "slug": "cejst-pedp",
+  "name": "Climate and Economic Justice Screening Tool v2.0 (PEDP community mirror)",
+  "sourceAgency": "Public Environmental Data Partners (community mirror of the former CEQ CEJST)",
+  "sourceUrl": "https://screening-tools.com/",
+  "license": "Public domain (U.S. federal government work, mirrored by PEDP); cite CEQ CEJST v2.0 and the PEDP mirror",
+  "redistributable": true,
+  "description": "CEJST v2.0 disadvantaged-community designations and burden-threshold counts on 2010 census tracts, with an optional land-area crosswalk to 2020 tracts.",
+  "defaultScale": "TRACT",
+  "pillars": ["title_ix", "title_vi"],
+  "metrics": [
+    {
+      "code": "cejst_disadvantaged",
+      "label": "Identified as disadvantaged (CEJST)",
+      "unit": "1 = yes, 0 = no",
+      "measureType": "COMPOSITE_INDEX",
+      "higherIsWorse": true,
+      "interpretation": "1 when the 2010 tract met CEJST v2.0 disadvantaged-community criteria. Context for need, not a measure of violence.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": "Identified as disadvantaged"
+    },
+    {
+      "code": "cejst_thresholds_exceeded",
+      "label": "Burden thresholds exceeded (CEJST)",
+      "unit": "count",
+      "measureType": "COMPOSITE_INDEX",
+      "higherIsWorse": true,
+      "interpretation": "Number of CEJST burden thresholds the 2010 tract exceeded.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "Total threshold criteria exceeded"
+    },
+    {
+      "code": "cejst_disadvantaged_area_share",
+      "label": "Share of 2020 tract land in CEJST-disadvantaged 2010 tracts",
+      "unit": "share of land area (0-1)",
+      "measureType": "COMPOSITE_INDEX",
+      "higherIsWorse": true,
+      "interpretation": "Land-area-weighted share of the 2020 tract that falls in 2010 tracts identified as disadvantaged. Derived through the Census 2010-2020 tract relationship file; an approximation, not an official CEJST value.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": null
+    }
+  ],
+  "frozenAt": "2025-01-22T00:00:00.000Z",
+  "isCommunityMirror": true,
+  "provenanceNote": "Community mirror: the federal CEJST site was taken down on January 22, 2025. This copy comes from the Public Environmental Data Partners (PEDP) mirror, not a federal host; the UI must show the community-mirror badge and the frozen date. Source rows use 2010 census tracts; 2020-tract values are derived with the Census tract relationship file. Verify column names against the mirrored v2.0 codebook before release.",
+  "release": { "label": "v2.0", "vintage": "2010", "releasedAt": null }
+}

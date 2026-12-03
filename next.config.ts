@@ -4,6 +4,11 @@ import { buildSecurityHeaders } from "./src/lib/security-headers";
 
 const nextConfig: NextConfig = {
   outputFileTracingRoot: path.resolve(__dirname),
+  // Static .pmtiles basemap/boundary layers are read from disk by the tile
+  // route, so Next's tracer never sees them; include them explicitly.
+  outputFileTracingIncludes: {
+    "/api/geo/tiles/**": ["./data/geo/**"],
+  },
   async headers() {
     const headers = buildSecurityHeaders({
       production: process.env.NODE_ENV === "production",

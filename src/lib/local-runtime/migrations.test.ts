@@ -22,6 +22,21 @@ const PHASE1_MIGRATIONS = [
   "20261203010000_multi_pillar_and_views",
   "20261203020000_geo_spatial_schema",
 ];
+const VAULT_MIGRATION = "20261203030000_document_vault_and_fetch_policy";
+const DEFAULT_FETCH_HOSTS = [
+  "api.congress.gov",
+  "api.legiscan.com",
+  "ed.gov",
+  "govinfo.gov",
+  "ocrcas.ed.gov",
+  "storage.courtlistener.com",
+  "v3.openstates.org",
+  "www.congress.gov",
+  "www.courtlistener.com",
+  "www.ed.gov",
+  "www.federalregister.gov",
+  "www.govinfo.gov",
+];
 
 function migrationDirs(): string[] {
   return fs
@@ -95,6 +110,17 @@ describe("checked-in migrations (static)", () => {
     expect(dirs.slice(start + 1, start + 1 + PHASE1_MIGRATIONS.length)).toEqual(
       PHASE1_MIGRATIONS
     );
+    expect(dirs[start + 1 + PHASE1_MIGRATIONS.length]).toBe(VAULT_MIGRATION);
+  });
+
+  it("defines the chunk search vector as a STORED generated column with a GIN index", () => {
+    const sql = readMigration(VAULT_MIGRATION);
+    expect(sql).toMatch(
+      /"search_vector" tsvector GENERATED ALWAYS AS \(to_tsvector\('english', "content"\)\) STORED/
+    );
+    expect(sql).toMatch(
+      /CREATE INDEX "document_text_chunks_search_vector_idx" ON "document_text_chunks" USING GIN \("search_vector"\)/
+    );
   });
 
   it("never requires PostGIS or any other extension PGlite lacks", () => {
@@ -160,6 +186,24 @@ describe("migrations on a fresh PGlite database", () => {
     expect(await enumValues(db.pg, "geo_scale")).toHaveLength(10);
     expect(await enumValues(db.pg, "measure_type")).toHaveLength(7);
     expect(await enumValues(db.pg, "suppression_reason")).toHaveLength(8);
+    expect(await enumValues(db.pg, "document_kind")).toEqual([
+      "BILL_TEXT",
+      "STATUTE",
+      "REGULATION",
+      "GUIDANCE",
+      "COURT_FILING",
+      "FISCAL_NOTE",
+      "REPORT",
+      "OTHER",
+    ]);
+    expect(await enumValues(db.pg, "doc_visibility")).toEqual(["PRIVATE", "INTERNAL", "PUBLIC"]);
+    expect(await enumValues(db.pg, "extraction_status")).toEqual([
+      "PENDING",
+      "EXTRACTED",
+      "NO_TEXT_LAYER",
+      "FAILED",
+    ]);
+    expect(await enumValues(db.pg, "blob_storage_kind")).toEqual(["FS", "S3"]);
   });
 
   it("inserts policy pillars that match POLICY_PILLARS_CATALOG (drift)", async () => {
@@ -286,6 +330,172 @@ describe("migrations on a fresh PGlite database", () => {
   });
 });
 
+describe("document vault on a fresh PGlite database", () => {
+  let db: LocalDatabaseHandle;
+
+  beforeAll(async () => {
+    db = await bootstrapLocalPGlite({ inMemory: true, seedOnFirstRun: false });
+  }, 120_000);
+
+  afterAll(async () => {
+    await db?.close();
+  });
+
+  it("inserts the default FetchHostPolicy allowlist", async () => {
+    const rows = await db.prisma.fetchHostPolicy.findMany({ orderBy: { host: "asc" } });
+    expect(rows.map((r) => r.host)).toEqual(DEFAULT_FETCH_HOSTS);
+    expect(rows.every((r) => r.allowed && r.updatedById === null)).toBe(true);
+  });
+
+  it("re-applying the seed is a no-op that keeps editor changes", async () => {
+    await db.prisma.fetchHostPolicy.update({ where: { host: "ed.gov" }, data: { allowed: false } });
+    const seed = readMigration(VAULT_MIGRATION).slice(
+      readMigration(VAULT_MIGRATION).indexOf('INSERT INTO "fetch_host_policies"')
+    );
+    await db.pg.exec(seed);
+    expect(await db.prisma.fetchHostPolicy.count()).toBe(DEFAULT_FETCH_HOSTS.length);
+    expect((await db.prisma.fetchHostPolicy.findUniqueOrThrow({ where: { host: "ed.gov" } })).allowed).toBe(false);
+    await db.prisma.fetchHostPolicy.update({ where: { host: "ed.gov" }, data: { allowed: true } });
+  });
+
+  it("creates a GIN index on a generated, stored tsvector column", async () => {
+    const col = await db.pg.query<{ attgenerated: string; typname: string }>(
+      `SELECT a.attgenerated, t.typname FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid
+        WHERE a.attrelid = 'document_text_chunks'::regclass AND a.attname = 'search_vector'`
+    );
+    expect(col.rows).toEqual([{ attgenerated: "s", typname: "tsvector" }]);
+    const idx = await db.pg.query<{ amname: string }>(
+      `SELECT am.amname FROM pg_class c JOIN pg_am am ON am.oid = c.relam
+        WHERE c.relname = 'document_text_chunks_search_vector_idx'`
+    );
+    expect(idx.rows).toEqual([{ amname: "gin" }]);
+  });
+
+  it("round-trips a versioned document and ranks chunks with websearch_to_tsquery", async () => {
+    const user = await db.prisma.user.create({ data: { email: "vault-owner@example.invalid" } });
+    const jur = await db.prisma.jurisdiction.create({
+      data: { code: "VAULT-TEST", name: "Vault Test", level: "STATE" },
+    });
+    const inst = await db.prisma.instrument.create({
+      data: { jurisdictionId: jur.id, type: "BILL", identifier: "HB 1", title: "Vault bill", status: "PROPOSED" },
+    });
+    const tag = await db.prisma.issueTag.findFirstOrThrow({ where: { slug: "harassment" } });
+    const geo = await db.prisma.geoUnit.create({
+      data: { id: "STATE:99", scale: "STATE", code: "99", name: "Vault State" },
+    });
+
+    const sha = "a".repeat(64);
+    await db.prisma.storedBlob.create({
+      data: { sha256: sha, sizeBytes: 1234, mimeType: "application/pdf", storageKey: `aa/${sha}` },
+    });
+    const doc = await db.prisma.archivedDocument.create({
+      data: {
+        title: "HB 1 as introduced",
+        kind: "BILL_TEXT",
+        source: "legiscan",
+        sourceId: "doc-1",
+        ownerId: user.id,
+        instruments: { create: [{ instrumentId: inst.id }] },
+        jurisdictions: { create: [{ jurisdictionId: jur.id }] },
+        issueTags: { create: [{ issueTagId: tag.id }] },
+        geoRefs: { create: [{ geoUnitId: geo.id }] },
+      },
+    });
+    const version = await db.prisma.documentVersion.create({
+      data: {
+        documentId: doc.id,
+        versionNumber: 1,
+        blobSha256: sha,
+        sniffedMime: "application/pdf",
+        requestUrl: "https://api.legiscan.com/?op=getBillText&id=1",
+        httpStatus: 200,
+        extractionStatus: "EXTRACTED",
+        pageCount: 3,
+        chunks: {
+          create: [
+            { chunkIndex: 0, pageNumber: 1, content: "An act concerning school athletics and facilities." },
+            { chunkIndex: 1, pageNumber: 2, content: "Sexual harassment grievance procedures must be prompt and equitable. Harassment complaints are investigated." },
+            { chunkIndex: 2, pageNumber: 3, content: "Retaliation against a complainant is prohibited; harassment training is required." },
+          ],
+        },
+      },
+    });
+    await db.prisma.archivedDocument.update({ where: { id: doc.id }, data: { currentVersionId: version.id } });
+    expect(doc.visibility).toBe("INTERNAL");
+    expect(version.retrievedAt).toBeInstanceOf(Date);
+
+    const hits = await db.pg.query<{ chunk_index: number; page_number: number; rank: number }>(
+      `SELECT c.chunk_index, c.page_number,
+              ts_rank(c.search_vector, websearch_to_tsquery('english', $1)) AS rank
+         FROM document_text_chunks c
+        WHERE c.version_id = $2 AND c.search_vector @@ websearch_to_tsquery('english', $1)
+        ORDER BY rank DESC, c.chunk_index`,
+      ['harassment -athletics "grievance procedures"', version.id]
+    );
+    expect(hits.rows.map((r) => r.chunk_index)).toEqual([1]);
+    expect(hits.rows[0].rank).toBeGreaterThan(0);
+
+    // English stemming: "investigating" matches "investigated".
+    const stemmed = await db.pg.query<{ chunk_index: number }>(
+      `SELECT chunk_index FROM document_text_chunks
+        WHERE search_vector @@ websearch_to_tsquery('english', 'investigating')`
+    );
+    expect(stemmed.rows.map((r) => r.chunk_index)).toEqual([1]);
+
+    // The planner can use the GIN index for the match.
+    await db.pg.exec("SET enable_seqscan = off");
+    const plan = await db.pg.query<{ "QUERY PLAN": string }>(
+      `EXPLAIN SELECT id FROM document_text_chunks WHERE search_vector @@ websearch_to_tsquery('english', 'retaliation')`
+    );
+    await db.pg.exec("RESET enable_seqscan");
+    expect(plan.rows.map((r) => r["QUERY PLAN"]).join("\n")).toContain("document_text_chunks_search_vector_idx");
+
+    // Collections pin an exact version.
+    const collection = await db.prisma.documentCollection.create({
+      data: {
+        name: "Packet",
+        ownerId: user.id,
+        items: { create: [{ documentId: doc.id, versionId: version.id, note: "as introduced" }] },
+      },
+      include: { items: true },
+    });
+    expect(collection.visibility).toBe("PRIVATE");
+    expect(collection.items[0]).toMatchObject({ versionId: version.id, sortOrder: 0 });
+
+    await db.prisma.apiQuotaLedger.create({ data: { source: "legiscan", periodKey: "2026-12", limitCount: 30000 } });
+    await db.prisma.apiQuotaLedger.update({
+      where: { source_periodKey: { source: "legiscan", periodKey: "2026-12" } },
+      data: { usedCount: { increment: 1 } },
+    });
+    expect(
+      (await db.prisma.apiQuotaLedger.findUniqueOrThrow({
+        where: { source_periodKey: { source: "legiscan", periodKey: "2026-12" } },
+      })).usedCount
+    ).toBe(1);
+
+    // A blob still referenced by a version cannot be dropped.
+    await expect(db.prisma.storedBlob.delete({ where: { sha256: sha } })).rejects.toThrow();
+
+    // Deleting the document cascades to versions, chunks, junctions and pins;
+    // the owner is unaffected.
+    await db.prisma.archivedDocument.delete({ where: { id: doc.id } });
+    const counts = await db.pg.query<{ t: string; n: number }>(
+      `SELECT 'chunks' AS t, count(*)::int AS n FROM document_text_chunks
+       UNION ALL SELECT 'versions', count(*)::int FROM document_versions
+       UNION ALL SELECT 'items', count(*)::int FROM document_collection_items
+       UNION ALL SELECT 'links', (SELECT count(*) FROM document_instruments) + (SELECT count(*) FROM document_jurisdictions)
+                                 + (SELECT count(*) FROM document_issue_tags) + (SELECT count(*) FROM document_geo_refs)`
+    );
+    expect(Object.fromEntries(counts.rows.map((r) => [r.t, Number(r.n)]))).toEqual({
+      chunks: 0,
+      versions: 0,
+      items: 0,
+      links: 0,
+    });
+    await db.prisma.storedBlob.delete({ where: { sha256: sha } });
+  });
+});
+
 describe("upgrading a pre-pillar database", () => {
   let tmp: string;
   let pg: PGlite;
@@ -322,7 +532,7 @@ describe("upgrading a pre-pillar database", () => {
     `);
 
     const applied = await applyCheckedInMigrations(pg, MIGRATIONS_DIR);
-    expect(applied).toEqual(PHASE1_MIGRATIONS);
+    expect(applied).toEqual([...PHASE1_MIGRATIONS, VAULT_MIGRATION]);
   }, 120_000);
 
   afterAll(async () => {

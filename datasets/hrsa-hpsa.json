@@ -1,0 +1,61 @@
+{
+  "slug": "hrsa-hpsa",
+  "name": "HRSA Health Professional Shortage Areas (primary care and mental health)",
+  "sourceAgency": "Health Resources and Services Administration (HRSA), Bureau of Health Workforce",
+  "sourceUrl": "https://data.hrsa.gov/data/download",
+  "license": "Public domain (U.S. federal government work); cite HRSA Data Warehouse",
+  "redistributable": true,
+  "description": "Designated primary-care and mental-health HPSAs with their HPSA scores, plus county roll-ups. Used as an access proxy for sexual-assault forensic-exam (SANE) deserts because no authoritative national SANE location dataset exists.",
+  "defaultScale": "COUNTY",
+  "pillars": ["title_ix"],
+  "metrics": [
+    {
+      "code": "hpsa_score",
+      "label": "HPSA score",
+      "unit": "HPSA score",
+      "measureType": "ACCESS_PROXY",
+      "higherIsWorse": true,
+      "interpretation": "HRSA shortage-severity score for one designated HPSA; higher means greater shortage. A proxy for care access, not a count of forensic-exam providers.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "HPSA Score"
+    },
+    {
+      "code": "pc_hpsa_max_score",
+      "label": "Highest primary-care HPSA score in county",
+      "unit": "HPSA score",
+      "measureType": "ACCESS_PROXY",
+      "higherIsWorse": true,
+      "interpretation": "Highest score among designated primary-care HPSAs touching the county. Verified proxy for SANE / forensic-exam access gaps; absence of a row means no designated primary-care HPSA was listed, not confirmed adequate access.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": null
+    },
+    {
+      "code": "mh_hpsa_max_score",
+      "label": "Highest mental-health HPSA score in county",
+      "unit": "HPSA score",
+      "measureType": "ACCESS_PROXY",
+      "higherIsWorse": true,
+      "interpretation": "Highest score among designated mental-health HPSAs touching the county; a proxy for survivor counseling access.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": null
+    },
+    {
+      "code": "hpsa_designation_count",
+      "label": "Designated primary-care and mental-health HPSAs in county",
+      "unit": "designations",
+      "measureType": "ACCESS_PROXY",
+      "higherIsWorse": true,
+      "interpretation": "Number of distinct designated primary-care or mental-health HPSAs touching the county.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": null
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "Parsed from the HRSA HPSA detail download (CSV) or HRSA ArcGIS service, attributes only. Only Designated / Proposed For Withdrawal rows count. No point locations are stored: confidential DV shelters and survivor services are never geocoded, and SANE access is represented only by county- and HPSA-level indicators. Verify the column names against the current HRSA data dictionary before release.",
+  "release": { "label": "current", "vintage": "2020", "releasedAt": null }
+}
