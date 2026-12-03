@@ -172,5 +172,12 @@ export default async function LibraryPage() {
     })),
   }));
 
-  return <LibraryShell documents={documents} collections={collections} role={role} />;
+  return (
+    <LibraryShell
+      documents={documents}
+      collections={collections}
+      role={role}
+      customImportsEnabled={features.customImportsEnabled}
+    />
+  );
 }

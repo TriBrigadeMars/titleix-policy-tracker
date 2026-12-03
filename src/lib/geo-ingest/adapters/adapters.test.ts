@@ -255,6 +255,45 @@ describe("CRDC LEA adapter", () => {
     const a = createCrdcLeaAdapter({ source: { kind: "text", text: csv } });
     expect(a.manifest.pillars).toEqual(["title_ix", "title_vi", "ada_504"]);
   });
+
+  it("aggregates the §504 metrics with the same reserve-code rules", () => {
+    const csv504 = [
+      "LEA_STATE,LEAID,LEA_NAME,SCHID,SCH_504_ENROLLED,SCH_504_HBALLEGATIONS,SCH_504_SUSPENSIONS",
+      "CO,0803360,Synthetic District,00001,90,4,2",
+      "CO,0803360,Synthetic District,00002,10,,3",
+    ].join("\n");
+    const p = parseCrdcToLea(csv504);
+    expect(obs(p, "crdc_504_students_enrolled", "LEA:0803360")).toMatchObject({
+      value: 100,
+      suppression: "NONE",
+    });
+    expect(obs(p, "crdc_504_discipline_suspensions", "LEA:0803360")).toMatchObject({ value: 5 });
+    expect(obs(p, "crdc_504_harassment_allegations", "LEA:0803360")).toMatchObject({
+      value: 4,
+      suppression: "NONE",
+    });
+  });
+
+  it("suppresses each §504 metric when any school reports a negative reserve code", () => {
+    const csv504 = [
+      "LEA_STATE,LEAID,LEA_NAME,SCHID,SCH_504_ENROLLED,SCH_504_HBALLEGATIONS,SCH_504_SUSPENSIONS",
+      "CO,0803360,Synthetic District,00001,90,-11,2",
+      "CO,0803360,Synthetic District,00002,-5,4,-8",
+    ].join("\n");
+    const p = parseCrdcToLea(csv504);
+    expect(obs(p, "crdc_504_students_enrolled", "LEA:0803360")).toMatchObject({
+      value: null,
+      suppression: "SUPPRESSED",
+    });
+    expect(obs(p, "crdc_504_harassment_allegations", "LEA:0803360")).toMatchObject({
+      value: null,
+      suppression: "SUPPRESSED",
+    });
+    expect(obs(p, "crdc_504_discipline_suspensions", "LEA:0803360")).toMatchObject({
+      value: null,
+      suppression: "SUPPRESSED",
+    });
+  });
 });
 
 describe("OCR pending adapter", () => {

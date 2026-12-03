@@ -208,6 +208,174 @@ const DISABILITY_CONTEXT_WORDS = [
   "accommodations",
 ];
 
+/**
+ * The eight ADA / §504 matrix rows (blueprint §5.1). Slugs are the same ones
+ * the checked-in tag catalog seeds (`seed-catalog.ts`), so suggestions can be
+ * joined straight onto `IssueTag.slug`.
+ */
+export const ADA_TAG_SLUGS = [
+  "ada-coverage",
+  "ada-employment",
+  "ada-education",
+  "ada-digital",
+  "ada-health",
+  "ada-built-env",
+  "ada-community-living",
+  "ada-enforcement",
+] as const;
+export type AdaTagSlug = (typeof ADA_TAG_SLUGS)[number];
+
+export interface PillarTagRule {
+  /** `IssueTag.slug` this rule suggests. */
+  slug: string;
+  /** Word-bounded phrases, normalized before matching. */
+  terms: string[];
+  /** Citation patterns already in normalized form (no `g` flag). */
+  citations?: RegExp[];
+}
+
+/**
+ * Keyword → tag rules for the ADA / §504 matrix. They only ever run on text
+ * that already scored as an `ada_504` candidate (see
+ * {@link suggestAdaTagSlugs}), which keeps broad phrases such as "health care"
+ * or "attorney general" from tagging unrelated bills.
+ */
+export const ADA_TAG_RULES: ReadonlyArray<PillarTagRule & { slug: AdaTagSlug }> = [
+  {
+    slug: "ada-coverage",
+    terms: [
+      "public entity",
+      "public entities",
+      "public accommodation",
+      "covered entity",
+      "covered entities",
+      "otherwise qualified",
+      "definition of disability",
+      "regarded as having",
+      "section 504",
+      "rehabilitation act",
+    ],
+    citations: [
+      usc(42, "12101"),
+      usc(42, "12102"),
+      usc(42, "12131"),
+      usc(42, "12132"),
+      usc(42, "12181"),
+      usc(42, "12182"),
+      usc(29, "794"),
+    ],
+  },
+  {
+    slug: "ada-employment",
+    terms: [
+      "reasonable accommodation",
+      "undue hardship",
+      "qualified individual",
+      "qualified individuals",
+      "essential functions",
+      "workplace accommodation",
+      "employment discrimination",
+    ],
+    citations: [usc(42, "1211[1-7]"), cfr(29, "1630")],
+  },
+  {
+    slug: "ada-education",
+    terms: [
+      "free appropriate public education",
+      "special education",
+      "section 504 plan",
+      "individualized education program",
+      "individualized education programs",
+      "student with a disability",
+      "students with a disability",
+      "students with disabilities",
+      "school accommodation",
+    ],
+    citations: [cfr(34, "104"), cfr(34, "300")],
+  },
+  {
+    slug: "ada-digital",
+    terms: [
+      "wcag",
+      "web accessibility",
+      "website accessibility",
+      "digital accessibility",
+      "section 508",
+      "screen reader",
+      "assistive technology",
+      "accessible website",
+      "electronic and information technology",
+    ],
+    citations: [usc(29, "794d")],
+  },
+  {
+    slug: "ada-health",
+    terms: [
+      "health care",
+      "healthcare",
+      "hospital",
+      "medical care",
+      "medical services",
+      "long term care",
+      "long term services",
+      "health services",
+      "patient care",
+    ],
+    citations: [cfr(45, "84")],
+  },
+  {
+    slug: "ada-built-env",
+    terms: [
+      "accessible parking",
+      "curb ramp",
+      "curb ramps",
+      "wheelchair ramp",
+      "wheelchair ramps",
+      "barrier removal",
+      "architectural barriers",
+      "accessible route",
+      "accessible routes",
+      "public right of way",
+      "physical accessibility",
+      "building accessibility",
+    ],
+    citations: [cfr(28, "35"), cfr(28, "36")],
+  },
+  {
+    slug: "ada-community-living",
+    terms: [
+      "olmstead",
+      "home and community based services",
+      "home and community based service",
+      "hcbs",
+      "independent living",
+      "community integration",
+      "institutionalization",
+      "group home",
+      "group homes",
+      "supported living",
+      "community based services",
+    ],
+  },
+  {
+    slug: "ada-enforcement",
+    terms: [
+      "department of justice",
+      "attorney general",
+      "civil penalty",
+      "civil penalties",
+      "private right of action",
+      "compliance review",
+      "compliance reviews",
+      "administrative complaint",
+      "office for civil rights",
+      "reasonable modification",
+      "reasonable modifications",
+      "pattern or practice",
+    ],
+  },
+];
+
 export const PILLAR_RULES: Record<PillarId, PillarRule> = {
   title_ix: {
     pillarId: "title_ix",
@@ -303,16 +471,23 @@ export const PILLAR_RULES: Record<PillarId, PillarRule> = {
     pillarId: "ada_504",
     citations: [
       // ADA is codified at 42 U.S.C. §§ 12101–12213 (121xx findings and
-      // titles I–III, 122xx miscellaneous). Sections 12214 and up belong to
-      // other statutes, so the miscellaneous range must stop at 12213.
+      // titles I–III, 122xx miscellaneous). 12100 is outside the chapter;
+      // 12214 and up belong to other statutes.
       {
         label: "42 U.S.C. 12101-12213",
-        pattern: usc(42, "(?:121\\d\\d|122(?:0\\d|1[0-3]))"),
+        pattern: usc(42, "(?:121(?:0[1-9]|[1-9]\\d)|122(?:0\\d|1[0-3]))"),
       },
       { label: "29 U.S.C. 794", pattern: usc(29, "794") },
+      // §508 (29 U.S.C. 794d) is the Rehabilitation Act's digital-access
+      // clause. Without this citation a bill citing only 794d never becomes a
+      // candidate, so the ada-digital tag rule's own 794d pattern is
+      // unreachable. `794\b` above correctly does not match `794d`.
+      { label: "29 U.S.C. 794d", pattern: usc(29, "794d") },
       { label: "28 C.F.R. Part 35", pattern: cfr(28, "35") },
       { label: "28 C.F.R. Part 36", pattern: cfr(28, "36") },
       { label: "34 C.F.R. Part 104", pattern: cfr(34, "104") },
+      // IDEA's Part 300 regulations implement §504/FAPE obligations.
+      { label: "34 C.F.R. Part 300", pattern: cfr(34, "300") },
       { label: "45 C.F.R. Part 84", pattern: cfr(45, "84") },
       { label: "29 C.F.R. Part 1630", pattern: cfr(29, "1630") },
     ],
@@ -326,10 +501,26 @@ export const PILLAR_RULES: Record<PillarId, PillarRule> = {
       "subminimum wage",
       "wcag",
       "web accessibility",
+      "website accessibility",
       "digital accessibility",
+      "section 508",
+      "assistive technology",
+      "screen reader",
       "olmstead",
       "home and community based services",
+      "community integration",
       "service animal",
+      "free appropriate public education",
+      "special education",
+      "public accommodation",
+      "public entity",
+      "accessible parking",
+      "curb ramp",
+      "curb ramps",
+      "wheelchair ramp",
+      "wheelchair ramps",
+      "barrier removal",
+      "architectural barriers",
     ]),
     contextual: [
       { terms: ["ada"], requireAny: DISABILITY_WORDS },
@@ -347,6 +538,57 @@ export const PILLAR_RULES: Record<PillarId, PillarRule> = {
       {
         terms: ["hcbs"],
         requireAny: ["medicaid", "waiver", "waivers", ...DISABILITY_WORDS],
+      },
+      // Health-care settings are only relevant when the same text is about
+      // disability or §504; a plain "hospital funding" bill stays out.
+      {
+        terms: [
+          "health care",
+          "healthcare",
+          "hospital",
+          "hospitals",
+          "medical care",
+          "medical services",
+          "long term care",
+          "long term services",
+          "patient care",
+        ],
+        requireAny: [...DISABILITY_WORDS, "ada", "section 504"],
+      },
+      {
+        terms: ["undue hardship", "essential functions", "qualified individual"],
+        requireAny: [...DISABILITY_WORDS, "reasonable accommodation"],
+      },
+      {
+        terms: ["otherwise qualified", "program or activity", "programs or activities"],
+        requireAny: DISABILITY_WORDS,
+      },
+      {
+        terms: [
+          "institutionalization",
+          "group home",
+          "group homes",
+          "independent living",
+          "supported living",
+          "community based services",
+        ],
+        requireAny: DISABILITY_WORDS,
+      },
+      {
+        terms: [
+          "civil penalty",
+          "civil penalties",
+          "private right of action",
+          "compliance review",
+          "compliance reviews",
+          "reasonable modification",
+          "reasonable modifications",
+        ],
+        requireAny: ["ada", "disability", "disabilities", "section 504"],
+      },
+      {
+        terms: ["attorney general", "department of justice", "office for civil rights"],
+        requireAny: ["ada", "disability", "disabilities", "section 504"],
       },
     ],
     minScore: DEFAULT_MIN_SCORE,
@@ -386,6 +628,18 @@ const COMPILED: Record<PillarId, CompiledRule> = {
   title_vii: compile(PILLAR_RULES.title_vii),
   ada_504: compile(PILLAR_RULES.ada_504),
 };
+
+interface CompiledTagRule {
+  slug: AdaTagSlug;
+  terms: string[];
+  citations: RegExp[];
+}
+
+const COMPILED_TAG_RULES: CompiledTagRule[] = ADA_TAG_RULES.map((rule) => ({
+  slug: rule.slug,
+  terms: normalizeAll(rule.terms),
+  citations: rule.citations ?? [],
+}));
 
 export function isPillarId(value: string): value is PillarId {
   return (PILLAR_IDS as readonly string[]).includes(value);
@@ -472,4 +726,29 @@ export function matchPillars(
     if (m) out.push(m);
   }
   return out;
+}
+
+/**
+ * Suggest `ada-*` tag slugs for text that is already an ADA / §504 candidate.
+ * Returns slugs in {@link ADA_TAG_SLUGS} order (legally grounded matrix rows
+ * first). Unrelated text returns an empty array: broad phrases such as
+ * "health care" never tag a bill that does not mention disability at all.
+ */
+export function suggestAdaTagSlugs(text: string): string[] {
+  const normalized = normalizeCandidateText(text);
+  if (!normalized) return [];
+  if (!scorePillar(normalized, "ada_504")) return [];
+  return COMPILED_TAG_RULES.filter(
+    (rule) =>
+      rule.citations.some((pattern) => pattern.test(normalized)) ||
+      rule.terms.some((term) => hasWordBoundedTerm(normalized, term))
+  ).map((rule) => rule.slug);
+}
+
+/**
+ * Generic tag-suggestion entry point. Only `ada_504` has matrix rows in this
+ * phase; other pillars return an empty array until their tag rules land.
+ */
+export function suggestPillarTagSlugs(pillarId: PillarId, text: string): string[] {
+  return pillarId === "ada_504" ? suggestAdaTagSlugs(text) : [];
 }

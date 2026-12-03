@@ -5,7 +5,7 @@
   "sourceUrl": "https://civilrightsdata.ed.gov/data",
   "license": "Public domain (U.S. federal government work)",
   "redistributable": true,
-  "description": "School-reported allegations of harassment or bullying on the basis of sex, race/color/national origin and disability, summed to the school district (LEA).",
+  "description": "School-reported allegations of harassment or bullying on the basis of sex, race/color/national origin and disability, plus Section 504 enrollment, harassment and suspension counts, summed to the school district (LEA).",
   "defaultScale": "LEA",
   "pillars": ["title_ix", "title_vi", "ada_504"],
   "metrics": [
@@ -41,10 +41,43 @@
       "description": null,
       "isDefault": false,
       "sourceColumn": "SCH_HBALLEGATIONS_DIS"
+    },
+    {
+      "code": "crdc_504_students_enrolled",
+      "label": "Students with disabilities served under Section 504 only",
+      "unit": "students",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Administrative count reported by schools. Reflects identification and placement practice as much as need; do not rank districts by it.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "SCH_504_ENROLLED"
+    },
+    {
+      "code": "crdc_504_harassment_allegations",
+      "label": "Section 504 harassment or bullying allegations",
+      "unit": "allegations",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Administrative counts reported by schools. Higher counts can reflect better identification and reporting; do not rank districts by them.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "SCH_504_HBALLEGATIONS"
+    },
+    {
+      "code": "crdc_504_discipline_suspensions",
+      "label": "Out-of-school suspensions of students served under Section 504",
+      "unit": "suspensions",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Administrative count reported by schools. Discipline counts track policy and reporting practice; do not rank districts by them.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "SCH_504_SUSPENSIONS"
     }
   ],
   "frozenAt": null,
   "isCommunityMirror": false,
-  "provenanceNote": "School-level rows are summed to LEAID. Negative CRDC reserve codes are never added: not-applicable codes are skipped, and any other reserve code in a district makes that district's total SUPPRESSED (NULL) because the sum would be incomplete. Verify column names and reserve-code meanings against the 2021-22 file layout before release.",
+  "provenanceNote": "School-level rows are summed to LEAID. Negative CRDC reserve codes are never added: not-applicable codes are skipped, and any other reserve code in a district makes that district's total SUPPRESSED (NULL) because the sum would be incomplete. The Section 504 source columns (SCH_504_ENROLLED, SCH_504_HBALLEGATIONS, SCH_504_SUSPENSIONS) are placeholders pending verification against the 2021-22 file layout; confirm them and the reserve-code meanings before release.",
   "release": { "label": "2021-22", "vintage": "2021-22", "releasedAt": null }
 }

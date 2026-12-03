@@ -233,9 +233,20 @@ interface LibraryShellProps {
   documents: LibraryDocumentSummary[];
   collections: LibraryCollectionSummary[];
   role: LibraryRole;
+  /**
+   * Shortcut to the five-step import wizard. Defaults to visible; the import
+   * page itself enforces `customImportsEnabled`, so a server page may pass
+   * `false` to hide the shortcut when the module is off.
+   */
+  customImportsEnabled?: boolean;
 }
 
-export function LibraryShell({ documents, collections, role }: LibraryShellProps) {
+export function LibraryShell({
+  documents,
+  collections,
+  role,
+  customImportsEnabled = true,
+}: LibraryShellProps) {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<DocumentKindValue | "">("");
@@ -282,7 +293,14 @@ export function LibraryShell({ documents, collections, role }: LibraryShellProps
           <h1 id="library-heading" className="text-2xl font-semibold tracking-tight">
             Document library
           </h1>
-          <DocumentCaptureDialog role={role} onCaptured={() => router.refresh()} />
+          <div className="flex flex-wrap items-center gap-2">
+            {customImportsEnabled && (
+              <Button asChild variant="outline">
+                <Link href="/library/data/import">Pipe In Data</Link>
+              </Button>
+            )}
+            <DocumentCaptureDialog role={role} onCaptured={() => router.refresh()} />
+          </div>
         </div>
 
         <form role="search" onSubmit={onSearch} className="flex flex-wrap items-end gap-3">

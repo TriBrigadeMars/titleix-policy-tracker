@@ -1,6 +1,8 @@
 /**
  * ED OCR Civil Rights Data Collection 2021–22, summed from school rows to the
- * school district (LEA). School-level rows stay hosted-only; LEA and state
+ * school district (LEA). Ships Title IX, Title VI and ADA/§504 metrics: the
+ * three harassment-allegation counts plus §504 enrollment, §504 harassment and
+ * §504 suspension counts. School-level rows stay hosted-only; LEA and state
  * aggregates are what ship to desktop.
  *
  * Negative CRDC values are reserve codes, never counts. Codes listed in

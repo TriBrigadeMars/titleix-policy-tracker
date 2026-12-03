@@ -10,6 +10,8 @@ import {
 } from "./manifest";
 
 const EXPECTED_SLUGS = [
+  "acs-disability",
+  "cdc-dhds",
   "cejst-pedp",
   "chr-2025",
   "city-health-dashboard",
@@ -66,7 +68,7 @@ function withMetric(patch: Record<string, unknown>): Record<string, unknown> {
 describe("checked-in datasets/*.json manifests", () => {
   const all = loadAllGeoManifests();
 
-  it("loads all twelve checked-in manifests and each slug matches its file name", () => {
+  it("loads all fourteen checked-in manifests and each slug matches its file name", () => {
     expect([...all.keys()]).toEqual(EXPECTED_SLUGS);
   });
 
@@ -76,7 +78,7 @@ describe("checked-in datasets/*.json manifests", () => {
         if (metric.measureType === "REPORTED_INCIDENT") expect(metric.higherIsWorse).toBeNull();
       }
     }
-    for (const slug of ["clery-ipeds", "fbi-cde", "crdc-lea"]) {
+    for (const slug of ["clery-ipeds", "fbi-cde", "crdc-lea", "cdc-dhds", "acs-disability"]) {
       expect(all.get(slug)!.metrics.every((x) => x.higherIsWorse === null)).toBe(true);
     }
   });
@@ -92,6 +94,15 @@ describe("checked-in datasets/*.json manifests", () => {
     expect(all.get("ocr-pending")!.frozenAt).toBe("2025-01-14T00:00:00.000Z");
     expect(all.get("crdc-lea")!.pillars).toEqual(["title_ix", "title_vi", "ada_504"]);
     expect(all.get("crdc-lea")!.defaultScale).toBe("LEA");
+    expect(all.get("crdc-lea")!.metrics.filter((m) => m.code.startsWith("crdc_504_"))).toHaveLength(3);
+    expect(all.get("cdc-dhds")!.pillars).toEqual(["ada_504"]);
+    expect(all.get("cdc-dhds")!.defaultScale).toBe("STATE");
+    expect(all.get("cdc-dhds")!.metrics.every((m) => m.measureType === "SURVEY_PREVALENCE")).toBe(true);
+    expect(all.get("acs-disability")!.pillars).toEqual(["ada_504"]);
+    expect(all.get("acs-disability")!.defaultScale).toBe("STATE");
+    expect(
+      all.get("acs-disability")!.metrics.filter((m) => m.measureType === "SURVEY_PREVALENCE")
+    ).toHaveLength(2);
     expect(all.get("clery-ipeds")!.defaultScale).toBe("CAMPUS");
     expect(all.get("svi-2022")!.metrics.every((x) => x.measureType === "COMPOSITE_INDEX")).toBe(true);
     expect(all.get("nisvs-2016-17")!.metrics.every((x) => x.measureType === "SURVEY_PREVALENCE")).toBe(true);

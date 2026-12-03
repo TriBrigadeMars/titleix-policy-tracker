@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  ADA_TAG_RULES,
+  ADA_TAG_SLUGS,
   CITATION_SCORE,
   CONTEXTUAL_SCORE,
   enabledPillarsFromEnv,
@@ -9,6 +11,9 @@ import {
   normalizeCandidateText,
   PILLAR_IDS,
   STRONG_SCORE,
+  suggestAdaTagSlugs,
+  suggestPillarTagSlugs,
+  type AdaTagSlug,
   type PillarId,
 } from "./pillar-rules";
 
@@ -55,6 +60,11 @@ describe("hasWordBoundedTerm", () => {
     expect(hasWordBoundedTerm("title vii", "title vi")).toBe(false);
     expect(hasWordBoundedTerm("title viii", "title vi")).toBe(false);
     expect(hasWordBoundedTerm("canada and nevada", "ada")).toBe(false);
+    expect(hasWordBoundedTerm("granada", "ada")).toBe(false);
+    expect(hasWordBoundedTerm("nevada data canada granada", "ada")).toBe(false);
+    expect(hasWordBoundedTerm("data", "ada")).toBe(false);
+    expect(hasWordBoundedTerm("metadata", "ada")).toBe(false);
+    expect(hasWordBoundedTerm("adapted", "ada")).toBe(false);
     expect(hasWordBoundedTerm("deidentified data", "dei")).toBe(false);
     expect(hasWordBoundedTerm("anything", "")).toBe(false);
   });
@@ -192,25 +202,39 @@ describe("matchPillars", () => {
       ["42 U.S.C. § 12213", null],
       ["Section 504 under 29 U.S.C. 794", null],
       ["29 U.S.C. § 794", null],
+      ["Amends 29 U.S.C. 794d (Section 508)", null],
       ["28 CFR Part 35 web rule", null],
       ["34 C.F.R. 104 compliance", null],
+      ["34 C.F.R. Part 300 FAPE regulation", null],
       ["45 CFR 84 update", null],
       ["29 CFR 1630 definitions", null],
       ["Americans with Disabilities Act amendments", null],
       ["Individuals with Disabilities Education Act funding", null],
       ["WCAG 2.1 digital accessibility standard", null],
+      ["Section 508 compliance for federal websites", null],
+      ["Assistive technology in the classroom", null],
       ["Phases out subminimum wage", null],
       ["ADA compliance for people with disabilities", null],
+      ["Public accommodations under the ADA", null],
       ["Section 504 plans for disability", null],
       ["Disability accommodations in schools", null],
       ["IEP meetings for students", null],
       ["HCBS waiver under Medicaid", null],
+      ["Health care access for people with disabilities", null],
+      ["Installs curb ramps for wheelchair users", null],
+      ["Department of Justice enforcement against disability discrimination", null],
+      ["Community integration for people with disabilities", null],
+      ["Independent living services for people with disabilities", null],
+      ["Olmstead decision implementation", null],
+      ["Subminimum wage phase-out under 29 U.S.C. 794", null],
     ] satisfies [string, string | null][])("matches %s", (title, summary) => {
       expect(ids(title, summary, ["ada_504"])).toEqual(["ada_504"]);
     });
 
     it.each([
       ["Trade with Canada and Nevada", null],
+      ["Granada data modernization", null],
+      ["Exchange data with Canada, Nevada and Granada", null],
       ["adas", null],
       ["deis", null],
       ["ADA County road bond", null],
@@ -218,10 +242,22 @@ describe("matchPillars", () => {
       ["Short-term disability insurance", null],
       ["A big idea for innovation grants", null],
       ["IDEA lab funding", null],
+      ["Section 5040 of the Internal Revenue Code", null],
+      ["Section 5040", null],
+      ["29 U.S.C. § 794a", null],
       ["Section 504 of the Housing Act", null],
       ["IEP", null],
+      ["Hospital funding formula", null],
+      ["Attorney general election oversight", null],
+      ["42 U.S.C. § 12100", null],
       ["42 U.S.C. § 12214", null],
       ["42 U.S.C. § 12299", null],
+      ["canada", null],
+      ["nevada", null],
+      ["granada", null],
+      ["data", null],
+      ["metadata", null],
+      ["adapted", null],
     ] satisfies [string, string | null][])("does not match %s", (title, summary) => {
       expect(ids(title, summary, ["ada_504"])).toEqual([]);
     });
@@ -288,5 +324,85 @@ describe("matchPillars", () => {
     ] satisfies [PillarId, string][])("does not match %s for %s", (pillar, title) => {
       expect(ids(title, null, [pillar])).toEqual([]);
     });
+
+    it("stops the ADA miscellaneous range at 42 U.S.C. 12213", () => {
+      for (const inside of ["12101", "12132", "12188", "12201", "12213"]) {
+        expect(ids(`42 U.S.C. § ${inside}`, null, ["ada_504"])).toEqual(["ada_504"]);
+      }
+      for (const outside of ["12100", "12214", "12250", "12299", "12301"]) {
+        expect(ids(`42 U.S.C. § ${outside}`, null, ["ada_504"])).toEqual([]);
+      }
+    });
+  });
+});
+
+describe("ADA tag suggestions", () => {
+  it("lists the eight ADA / §504 matrix rows in catalog order", () => {
+    expect([...ADA_TAG_SLUGS]).toEqual([
+      "ada-coverage",
+      "ada-employment",
+      "ada-education",
+      "ada-digital",
+      "ada-health",
+      "ada-built-env",
+      "ada-community-living",
+      "ada-enforcement",
+    ]);
+    expect(ADA_TAG_RULES.map((rule) => rule.slug)).toEqual([...ADA_TAG_SLUGS]);
+  });
+
+  it.each([
+    ["ada-coverage", "42 U.S.C. § 12132 applies to public entities"],
+    ["ada-coverage", "Covers programs or activities under the Rehabilitation Act"],
+    ["ada-employment", "Reasonable accommodations and undue hardship under 29 C.F.R. Part 1630"],
+    ["ada-education", "34 C.F.R. Part 104 free appropriate public education"],
+    ["ada-digital", "WCAG 2.1 website accessibility for state agencies"],
+    ["ada-health", "45 C.F.R. Part 84 health care settings"],
+    ["ada-built-env", "28 C.F.R. Part 35 curb ramps"],
+    ["ada-community-living", "Olmstead decision and home and community based services"],
+    ["ada-enforcement", "Department of Justice civil penalties for disability discrimination"],
+  ] satisfies [AdaTagSlug, string][])("suggests %s for %s", (slug, text) => {
+    const tags = suggestAdaTagSlugs(text);
+    expect(tags).toContain(slug);
+    // Stable catalog order, no duplicates.
+    expect(tags).toEqual(ADA_TAG_SLUGS.filter((candidate) => tags.includes(candidate)));
+  });
+
+  it.each([
+    "",
+    "Trade with Canada, Nevada and Granada over data",
+    "Hospital funding formula",
+    "Attorney general election oversight",
+    "Highway funding authorization",
+  ])("returns no tags for unrelated text: %s", (text) => {
+    expect(suggestAdaTagSlugs(text)).toEqual([]);
+  });
+
+  it("is available through the generic pillar helper", () => {
+    expect(suggestPillarTagSlugs("ada_504", "Olmstead community integration")).toEqual([
+      "ada-community-living",
+    ]);
+    expect(suggestPillarTagSlugs("title_ix", "Title IX athletics")).toEqual([]);
+  });
+
+  it("reaches ada-digital for a §508 bill that cites only 29 U.S.C. 794d", () => {
+    // The pillar must score the bill first; otherwise the tag rule's own
+    // 794d citation can never fire.
+    expect(suggestAdaTagSlugs("Amends 29 U.S.C. 794d")).toEqual(["ada-digital"]);
+    expect(suggestPillarTagSlugs("ada_504", "Amends 29 U.S.C. 794d")).toEqual(["ada-digital"]);
+  });
+
+  it("returns only the eight ada-* slugs and never tags a non-ADA bill", () => {
+    const tags = suggestAdaTagSlugs(
+      "Americans with Disabilities Act public entities, reasonable accommodation, " +
+        "free appropriate public education, WCAG, health care, curb ramps, Olmstead, " +
+        "Department of Justice civil penalties"
+    );
+    expect(tags.length).toBeGreaterThan(0);
+    expect(new Set(tags).size).toBe(tags.length);
+    expect(ADA_TAG_SLUGS).toEqual(expect.arrayContaining(tags));
+    expect(tags.every((slug) => slug.startsWith("ada-"))).toBe(true);
+    expect(suggestAdaTagSlugs("Title VII employment discrimination and equal pay")).toEqual([]);
+    expect(suggestPillarTagSlugs("title_vii", "Reasonable accommodation under the ADA")).toEqual([]);
   });
 });
