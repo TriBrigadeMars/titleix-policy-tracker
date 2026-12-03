@@ -4,6 +4,7 @@ import type {
   HeatmapSummary,
   Instrument,
   InstrumentStatus,
+  InstrumentType,
   IssueTag,
   Jurisdiction,
   UserSummary,
@@ -11,7 +12,14 @@ import type {
 import type { UserRole } from "@/lib/roles";
 import type { TriageRelevanceFilter, UserListQuery } from "@/lib/search-params";
 import { triageWhere } from "@/lib/triage";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
+import {
+  INSTRUMENT_STATUS_VALUES,
+  INSTRUMENT_TYPE_VALUES,
+  type ReviewState,
+} from "@/lib/view-state";
+
+export { viewStateToFilter } from "@/lib/view-state";
 
 export const cellNoteInclude = {
   jurisdiction: true,
@@ -176,15 +184,126 @@ export function cellNoteComparisonWhere(input: {
   return where;
 }
 
+/**
+ * Non-jurisdiction filters compiled by `instrumentViewWhere`. Every field is
+ * optional; an empty filter compiles to the same WHERE as
+ * `instrumentComparisonWhere` with no tags.
+ */
+export interface InstrumentViewFilter {
+  /** `st` — Prisma status enum values. Empty/undefined = all. */
+  statuses?: InstrumentStatus[];
+  /** `it` — Prisma type enum values. Empty/undefined = all. */
+  types?: InstrumentType[];
+  /** `src` — ingest source names. Empty/undefined = all. */
+  sources?: string[];
+  /**
+   * `rv` — must already be role-clamped by `parseView`. `"verified"` (default)
+   * = triaged RELEVANT; `"all"` also includes UNREVIEWED rows (never
+   * NOT_RELEVANT).
+   */
+  reviewState?: ReviewState;
+  /** Issue-tag ids resolved from `t` slugs. Empty/undefined = all. */
+  tagIds?: string[];
+  /** `tl` — `"or"` (default): any tag; `"and"`: every tag. */
+  tagLogic?: "or" | "and";
+}
+
+function reviewStateWhere(
+  reviewState: ReviewState | undefined
+): Prisma.InstrumentWhereInput["triageStatus"] {
+  return reviewState === "all"
+    ? { in: ["RELEVANT", "UNREVIEWED"] }
+    : "RELEVANT";
+}
+
+function knownStatuses(values: InstrumentStatus[] | undefined): InstrumentStatus[] {
+  return (values ?? []).filter((s) =>
+    (INSTRUMENT_STATUS_VALUES as readonly string[]).includes(s)
+  );
+}
+
+function knownTypes(values: InstrumentType[] | undefined): InstrumentType[] {
+  return (values ?? []).filter((t) =>
+    (INSTRUMENT_TYPE_VALUES as readonly string[]).includes(t)
+  );
+}
+
+/** Parameterized `IN (...)` list; never interpolates values into SQL text. */
+function sqlInList(values: readonly string[]): Prisma.Sql {
+  return Prisma.join(
+    values.map((value) => Prisma.sql`${value}`),
+    ", "
+  );
+}
+
+/**
+ * Single WHERE builder for the filtered public view. AND-of-tags is N ANDed
+ * `some` clauses: Prisma `every` would mean "all of the instrument's tags are
+ * in the set", which also matches untagged rows.
+ */
+export function instrumentViewWhere(
+  input: { jurisdictionIds?: string[] } & InstrumentViewFilter
+): Prisma.InstrumentWhereInput {
+  const where: Prisma.InstrumentWhereInput = {};
+
+  if (input.jurisdictionIds) {
+    where.jurisdictionId = { in: input.jurisdictionIds };
+  }
+  where.triageStatus = reviewStateWhere(input.reviewState);
+
+  const statuses = knownStatuses(input.statuses);
+  if (statuses.length > 0) {
+    where.status = { in: statuses };
+  }
+  const types = knownTypes(input.types);
+  if (types.length > 0) {
+    where.type = { in: types };
+  }
+  if (input.sources && input.sources.length > 0) {
+    where.source = { in: input.sources };
+  }
+
+  const tagIds = input.tagIds ?? [];
+  if (tagIds.length === 1 || (tagIds.length > 1 && input.tagLogic !== "and")) {
+    where.issueTags = { some: { issueTagId: { in: tagIds } } };
+  } else if (tagIds.length > 1) {
+    where.AND = tagIds.map((id) => ({
+      issueTags: { some: { issueTagId: id } },
+    }));
+  }
+
+  return where;
+}
+
+/** True when the filter would not narrow the default comparison. */
+export function isEmptyViewFilter(filter: InstrumentViewFilter | undefined): boolean {
+  return (
+    !filter ||
+    ((filter.statuses?.length ?? 0) === 0 &&
+      (filter.types?.length ?? 0) === 0 &&
+      (filter.sources?.length ?? 0) === 0 &&
+      (filter.tagIds?.length ?? 0) === 0 &&
+      (filter.reviewState ?? "verified") === "verified")
+  );
+}
+
 export async function getInstrumentsForComparison(input: {
   jurisdictionIds: string[];
   issueTagIds?: string[];
+  filter?: InstrumentViewFilter;
 }): Promise<Instrument[]> {
+  const where = input.filter
+    ? instrumentViewWhere({
+        jurisdictionIds: input.jurisdictionIds,
+        ...input.filter,
+        tagIds: input.filter.tagIds ?? input.issueTagIds,
+      })
+    : instrumentComparisonWhere({
+        jurisdictionIds: input.jurisdictionIds,
+        issueTagIds: input.issueTagIds ?? [],
+      });
   const rows = await prisma.instrument.findMany({
-    where: instrumentComparisonWhere({
-      jurisdictionIds: input.jurisdictionIds,
-      issueTagIds: input.issueTagIds ?? [],
-    }),
+    where,
     include: instrumentInclude,
     orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
   });
@@ -205,6 +324,72 @@ export async function getCellNotesForComparison(input: {
   return rows.map(toCellNote);
 }
 
+export interface ComparisonFilterSummary {
+  jurisdictionId: string;
+  /** Rows matching only the jurisdiction and (role-clamped) review state. */
+  total: number;
+  /** Rows matching every active filter. */
+  shown: number;
+  /**
+   * Untagged rows that pass every non-tag filter but are hidden because a tag
+   * filter is active. Always 0 without a tag filter.
+   */
+  untaggedHidden: number;
+}
+
+/**
+ * Per-jurisdiction counts behind the honest empty states. Runs the `groupBy`
+ * calls in parallel with `Promise.all` (`db.ts` rejects batch `$transaction`).
+ */
+export async function getComparisonFilterSummary(
+  jurisdictionIds: string[],
+  filter: InstrumentViewFilter = {}
+): Promise<ComparisonFilterSummary[]> {
+  if (jurisdictionIds.length === 0) return [];
+
+  const tagFiltered = (filter.tagIds?.length ?? 0) > 0;
+  const base = {
+    jurisdictionId: { in: jurisdictionIds },
+    triageStatus: reviewStateWhere(filter.reviewState),
+  } satisfies Prisma.InstrumentWhereInput;
+
+  const [totals, shown, untagged] = await Promise.all([
+    prisma.instrument.groupBy({
+      by: ["jurisdictionId"],
+      where: base,
+      _count: { id: true },
+    }),
+    prisma.instrument.groupBy({
+      by: ["jurisdictionId"],
+      where: instrumentViewWhere({ jurisdictionIds, ...filter }),
+      _count: { id: true },
+    }),
+    tagFiltered
+      ? prisma.instrument.groupBy({
+          by: ["jurisdictionId"],
+          where: {
+            ...instrumentViewWhere({ jurisdictionIds, ...filter, tagIds: [] }),
+            issueTags: { none: {} },
+          },
+          _count: { id: true },
+        })
+      : Promise.resolve([] as { jurisdictionId: string; _count: { id: number } }[]),
+  ]);
+
+  const totalMap = new Map(totals.map((g) => [g.jurisdictionId, g._count.id]));
+  const shownMap = new Map(shown.map((g) => [g.jurisdictionId, g._count.id]));
+  const untaggedMap = new Map(
+    untagged.map((g) => [g.jurisdictionId, g._count.id])
+  );
+
+  return jurisdictionIds.map((jurisdictionId) => ({
+    jurisdictionId,
+    total: totalMap.get(jurisdictionId) ?? 0,
+    shown: shownMap.get(jurisdictionId) ?? 0,
+    untaggedHidden: untaggedMap.get(jurisdictionId) ?? 0,
+  }));
+}
+
 const FALLBACK_DEFAULT_STATE_CODES = ["CA", "TX"] as const;
 
 /**
@@ -213,7 +398,8 @@ const FALLBACK_DEFAULT_STATE_CODES = ["CA", "TX"] as const;
  * falls back to CA and TX when those rows exist.
  */
 export async function getDefaultComparisonCodes(
-  jurisdictions: Jurisdiction[]
+  jurisdictions: Jurisdiction[],
+  filter?: InstrumentViewFilter
 ): Promise<string[]> {
   const byCode = new Map(jurisdictions.map((j) => [j.code, j]));
   const federal = byCode.get("US");
@@ -222,7 +408,9 @@ export async function getDefaultComparisonCodes(
 
   const counts = await prisma.instrument.groupBy({
     by: ["jurisdictionId"],
-    where: { triageStatus: "RELEVANT" },
+    where: isEmptyViewFilter(filter)
+      ? { triageStatus: "RELEVANT" }
+      : instrumentViewWhere({ ...filter }),
     _count: { id: true },
   });
   const countById = new Map(
@@ -368,13 +556,23 @@ export interface PublicFreshness {
  */
 export async function getPublicFreshness(): Promise<PublicFreshness> {
   const [successful, failed, oldest, newest] = await Promise.all([
+    // Geo/reference runs (source "geo:*") are not legislative refreshes and
+    // must not mark legislative data as current.
     prisma.ingestRun.findFirst({
-      where: { status: "SUCCESS", finishedAt: { not: null } },
+      where: {
+        status: "SUCCESS",
+        finishedAt: { not: null },
+        NOT: { source: { startsWith: "geo:" } },
+      },
       orderBy: { finishedAt: "desc" },
       select: { finishedAt: true, source: true },
     }),
     prisma.ingestRun.findFirst({
-      where: { status: "FAILED", finishedAt: { not: null } },
+      where: {
+        status: "FAILED",
+        finishedAt: { not: null },
+        NOT: { source: { startsWith: "geo:" } },
+      },
       orderBy: { finishedAt: "desc" },
       select: { finishedAt: true, errorClass: true },
     }),
@@ -400,8 +598,54 @@ export async function getPublicFreshness(): Promise<PublicFreshness> {
   };
 }
 
+/**
+ * SQL predicate over alias `i` (instruments) matching `instrumentViewWhere`
+ * minus the jurisdiction clause. Used by the raw tag-count aggregate.
+ */
+export function instrumentViewSql(filter: InstrumentViewFilter): Prisma.Sql {
+  const parts: Prisma.Sql[] = [
+    filter.reviewState === "all"
+      ? Prisma.sql`i.triage_status::text IN ('RELEVANT', 'UNREVIEWED')`
+      : Prisma.sql`i.triage_status::text = 'RELEVANT'`,
+  ];
+  const statuses = knownStatuses(filter.statuses);
+  if (statuses.length > 0) {
+    parts.push(Prisma.sql`i.status::text IN (${sqlInList(statuses)})`);
+  }
+  const types = knownTypes(filter.types);
+  if (types.length > 0) {
+    parts.push(Prisma.sql`i.type::text IN (${sqlInList(types)})`);
+  }
+  if (filter.sources && filter.sources.length > 0) {
+    parts.push(Prisma.sql`i.source IN (${sqlInList(filter.sources)})`);
+  }
+  const tagIds = filter.tagIds ?? [];
+  if (tagIds.length === 1 || (tagIds.length > 1 && filter.tagLogic !== "and")) {
+    parts.push(
+      Prisma.sql`EXISTS (SELECT 1 FROM instrument_issue_tags f WHERE f.instrument_id = i.id AND f.issue_tag_id IN (${sqlInList(tagIds)}))`
+    );
+  } else if (tagIds.length > 1) {
+    for (const id of tagIds) {
+      parts.push(
+        Prisma.sql`EXISTS (SELECT 1 FROM instrument_issue_tags f WHERE f.instrument_id = i.id AND f.issue_tag_id = ${id})`
+      );
+    }
+  }
+  return Prisma.join(parts, " AND ");
+}
 
-export async function getHeatmapSummaries(): Promise<HeatmapSummary[]> {
+/**
+ * Heatmap tiles. With no filter (or an empty one) this is exactly the
+ * original unfiltered query set. With a filter, counts honour it,
+ * `unfilteredCount` carries the review-state-only total, and
+ * `totalIssueTags` is the number of tags in scope.
+ */
+export async function getHeatmapSummaries(
+  filter?: InstrumentViewFilter
+): Promise<HeatmapSummary[]> {
+  if (!isEmptyViewFilter(filter)) {
+    return getFilteredHeatmapSummaries(filter!);
+  }
   const [
     jurisdictions,
     relevantGroups,
@@ -461,6 +705,80 @@ export async function getHeatmapSummaries(): Promise<HeatmapSummary[]> {
     issueTagCount: tagCountMap.get(j.id) ?? 0,
     cellNoteCount: noteMap.get(j.id) ?? 0,
     totalIssueTags: issueTagCount,
+  }));
+}
+
+async function getFilteredHeatmapSummaries(
+  filter: InstrumentViewFilter
+): Promise<HeatmapSummary[]> {
+  const where = instrumentViewWhere({ ...filter });
+  const tagIds = filter.tagIds ?? [];
+  const tagScope =
+    tagIds.length > 0
+      ? Prisma.sql`AND iit.issue_tag_id IN (${sqlInList(tagIds)})`
+      : Prisma.empty;
+
+  const [
+    jurisdictions,
+    unfilteredGroups,
+    relevantGroups,
+    pendingGroups,
+    tagCounts,
+    noteGroups,
+    issueTagCount,
+  ] = await Promise.all([
+    prisma.jurisdiction.findMany({
+      orderBy: [{ level: "asc" }, { code: "asc" }],
+    }),
+    prisma.instrument.groupBy({
+      by: ["jurisdictionId"],
+      where: { triageStatus: reviewStateWhere(filter.reviewState) },
+      _count: { id: true },
+    }),
+    prisma.instrument.groupBy({
+      by: ["jurisdictionId"],
+      where,
+      _count: { id: true },
+    }),
+    prisma.instrument.groupBy({
+      by: ["jurisdictionId"],
+      where: { AND: [where, { status: "PROPOSED" }] },
+      _count: { id: true },
+    }),
+    prisma.$queryRaw<{ jurisdiction_id: string; tag_count: bigint }[]>`
+        SELECT i.jurisdiction_id, COUNT(DISTINCT iit.issue_tag_id) AS tag_count
+        FROM instrument_issue_tags iit
+        JOIN instruments i ON i.id = iit.instrument_id
+        WHERE ${instrumentViewSql(filter)} ${tagScope}
+        GROUP BY i.jurisdiction_id
+      `,
+    prisma.cellNote.groupBy({
+      by: ["jurisdictionId"],
+      ...(tagIds.length > 0 ? { where: { issueTagId: { in: tagIds } } } : {}),
+      _count: { id: true },
+    }),
+    tagIds.length > 0 ? Promise.resolve(tagIds.length) : prisma.issueTag.count(),
+  ]);
+
+  const toMap = (groups: { jurisdictionId: string; _count: { id: number } }[]) =>
+    new Map(groups.map((g) => [g.jurisdictionId, g._count.id]));
+  const unfilteredMap = toMap(unfilteredGroups);
+  const relevantMap = toMap(relevantGroups);
+  const pendingMap = toMap(pendingGroups);
+  const noteMap = toMap(noteGroups);
+  const tagCountMap = new Map(
+    tagCounts.map((row) => [row.jurisdiction_id, Number(row.tag_count)])
+  );
+
+  return jurisdictions.map((j) => ({
+    jurisdictionId: j.id,
+    jurisdiction: toJurisdiction(j),
+    relevantCount: relevantMap.get(j.id) ?? 0,
+    pendingCount: pendingMap.get(j.id) ?? 0,
+    issueTagCount: tagCountMap.get(j.id) ?? 0,
+    cellNoteCount: noteMap.get(j.id) ?? 0,
+    totalIssueTags: issueTagCount,
+    unfilteredCount: unfilteredMap.get(j.id) ?? 0,
   }));
 }
 

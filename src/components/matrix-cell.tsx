@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { CellNoteTarget } from "@/components/cell-note-editor";
@@ -16,6 +17,13 @@ interface MatrixCellProps {
   onEdit: (target: CellNoteTarget) => void;
   jurisdictionHasRelevantInstruments: boolean;
   jurisdictionHasUntaggedRelevant: boolean;
+  /**
+   * Jurisdiction-level `{ total, shown }` under the active filters. Absent
+   * when no filter is active (original behaviour).
+   */
+  filterCounts?: { total: number; shown: number };
+  /** Link that clears filters but keeps the selected jurisdictions. */
+  resetHref?: string;
 }
 
 export function MatrixCell({
@@ -27,8 +35,19 @@ export function MatrixCell({
   onEdit,
   jurisdictionHasRelevantInstruments,
   jurisdictionHasUntaggedRelevant,
+  filterCounts,
+  resetHref = "/",
 }: MatrixCellProps) {
+  // Never claim "no relevant instruments" when filters are what hid them.
+  const hiddenByFilters =
+    filterCounts && filterCounts.shown === 0 && filterCounts.total > 0
+      ? filterCounts.total
+      : 0;
+
   const emptyLabel = (() => {
+    if (filterCounts && filterCounts.total === 0) {
+      return "No relevant instruments in this jurisdiction yet";
+    }
     if (!jurisdictionHasRelevantInstruments) {
       return "No relevant instruments in this jurisdiction yet";
     }
@@ -64,7 +83,20 @@ export function MatrixCell({
           </div>
         )}
 
-        {!note && instruments.length === 0 && (
+        {!note && instruments.length === 0 && hiddenByFilters > 0 && (
+          <span className="text-xs text-muted-foreground italic">
+            {hiddenByFilters} instrument{hiddenByFilters === 1 ? "" : "s"} hidden
+            by current filters ·{" "}
+            <Link
+              href={resetHref}
+              className="not-italic font-medium underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+            >
+              Reset filters
+            </Link>
+          </span>
+        )}
+
+        {!note && instruments.length === 0 && hiddenByFilters === 0 && (
           <span className="text-xs text-muted-foreground italic">
             {emptyLabel}
           </span>

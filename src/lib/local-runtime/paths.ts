@@ -7,20 +7,57 @@ export const APP_RUNTIME_SLUG = "titleix-policy-tracker";
 export type PathEnv = Readonly<Record<string, string | undefined>>;
 
 /**
+ * Path helpers for the *logical* platform argument, not the host. Host
+ * `path.join` on Windows would emit `\` even when tests pass `platform:
+ * "linux"`, and relative `$XDG_*` values must be judged with posix
+ * `isAbsolute` per the XDG Base Directory spec.
+ */
+function platformPath(platform: NodeJS.Platform): path.PlatformPath {
+  return platform === "win32" ? path.win32 : path.posix;
+}
+
+function joinPlatform(
+  platform: NodeJS.Platform,
+  ...parts: string[]
+): string {
+  return platformPath(platform).join(...parts);
+}
+
+/**
+ * Non-empty, absolute directory from an env var. Whitespace-only values are
+ * treated as unset. Relative `$XDG_*` (and Windows known-folder) values are
+ * ignored — XDG requires absolute paths, and a relative `%LOCALAPPDATA%`
+ * would otherwise land under the process cwd.
+ */
+function absoluteEnvDir(
+  value: string | undefined,
+  platform: NodeJS.Platform
+): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  if (!platformPath(platform).isAbsolute(trimmed)) return undefined;
+  return trimmed;
+}
+
+/**
  * Resolve the per-user runtime directory (must be mode 0700 on POSIX).
  * Uses `$XDG_RUNTIME_DIR/titleix-policy-tracker` on Linux when set (systemd
  * sessions on Arch, Ubuntu, Fedora), falling back to a per-UID private
- * directory under `os.tmpdir()` when `XDG_RUNTIME_DIR` is absent.
+ * directory under `os.tmpdir()` when `XDG_RUNTIME_DIR` is absent. The
+ * fallback tmpdir is joined with the *logical* platform's separators and is
+ * injectable so tests can simulate the Linux `/tmp` fallback on any host.
  */
 export function resolveRuntimeDir(
   env: PathEnv = process.env,
   platform: NodeJS.Platform = process.platform,
-  uid: number = typeof process.getuid === "function" ? process.getuid() : 1000
+  uid: number = typeof process.getuid === "function" ? process.getuid() : 1000,
+  tmpdir: string = os.tmpdir()
 ): string {
-  if (platform !== "win32" && env.XDG_RUNTIME_DIR?.trim()) {
-    return path.join(env.XDG_RUNTIME_DIR.trim(), APP_RUNTIME_SLUG);
+  const xdgRuntime = absoluteEnvDir(env.XDG_RUNTIME_DIR, platform);
+  if (platform !== "win32" && xdgRuntime) {
+    return joinPlatform(platform, xdgRuntime, APP_RUNTIME_SLUG);
   }
-  return path.join(os.tmpdir(), `${APP_RUNTIME_SLUG}-${uid}`);
+  return joinPlatform(platform, tmpdir, `${APP_RUNTIME_SLUG}-${uid}`);
 }
 
 /**
@@ -31,7 +68,8 @@ export function resolveRuntimeDir(
 export function resolveSocketPath(
   env: PathEnv = process.env,
   platform: NodeJS.Platform = process.platform,
-  uid: number = typeof process.getuid === "function" ? process.getuid() : 1000
+  uid: number = typeof process.getuid === "function" ? process.getuid() : 1000,
+  tmpdir: string = os.tmpdir()
 ): string {
   if (env.TITLEIX_SOCKET_PATH?.trim()) {
     return env.TITLEIX_SOCKET_PATH.trim();
@@ -40,7 +78,11 @@ export function resolveSocketPath(
     const user = (env.USERNAME || "local").replace(/[^a-zA-Z0-9_-]/g, "_");
     return `\\\\.\\pipe\\${APP_RUNTIME_SLUG}-${user}`;
   }
-  return path.join(resolveRuntimeDir(env, platform, uid), "app.sock");
+  return joinPlatform(
+    platform,
+    resolveRuntimeDir(env, platform, uid, tmpdir),
+    "app.sock"
+  );
 }
 
 /**
@@ -56,11 +98,14 @@ export function resolveDataDir(
     return env.TITLEIX_DATA_DIR.trim();
   }
   if (platform === "win32") {
-    const base = env.APPDATA?.trim() || path.join(homedir, "AppData", "Roaming");
-    return path.join(base, APP_RUNTIME_SLUG);
+    const base =
+      absoluteEnvDir(env.APPDATA, platform) ||
+      joinPlatform(platform, homedir, "AppData", "Roaming");
+    return joinPlatform(platform, base, APP_RUNTIME_SLUG);
   }
   if (platform === "darwin") {
-    return path.join(
+    return joinPlatform(
+      platform,
       homedir,
       "Library",
       "Application Support",
@@ -68,8 +113,47 @@ export function resolveDataDir(
     );
   }
   const xdgData =
-    env.XDG_DATA_HOME?.trim() || path.join(homedir, ".local", "share");
-  return path.join(xdgData, APP_RUNTIME_SLUG);
+    absoluteEnvDir(env.XDG_DATA_HOME, platform) ||
+    joinPlatform(platform, homedir, ".local", "share");
+  return joinPlatform(platform, xdgData, APP_RUNTIME_SLUG);
+}
+
+/**
+ * Resolve the research-vault directory (bulk source documents, potentially
+ * multi-GB). `TITLEIX_VAULT_DIR` overrides. On Windows this deliberately uses
+ * the non-roaming `%LOCALAPPDATA%` rather than `%APPDATA%` so large vaults are
+ * never synced at logon by roaming profiles.
+ */
+export function resolveVaultDir(
+  env: PathEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  homedir: string = os.homedir()
+): string {
+  const override = env.TITLEIX_VAULT_DIR?.trim();
+  if (override) {
+    return path.resolve(override);
+  }
+  if (platform === "win32") {
+    const base =
+      absoluteEnvDir(env.LOCALAPPDATA, platform) ||
+      joinPlatform(platform, homedir, "AppData", "Local");
+    return joinPlatform(platform, base, APP_RUNTIME_SLUG, "vault");
+  }
+  if (platform === "darwin") {
+    return joinPlatform(
+      platform,
+      homedir,
+      "Library",
+      "Application Support",
+      APP_RUNTIME_SLUG,
+      "vault"
+    );
+  }
+  return joinPlatform(
+    platform,
+    resolveDataDir(env, platform, homedir),
+    "vault"
+  );
 }
 
 /**
@@ -82,11 +166,14 @@ export function resolveConfigDir(
   homedir: string = os.homedir()
 ): string {
   if (platform === "win32") {
-    const base = env.APPDATA?.trim() || path.join(homedir, "AppData", "Roaming");
-    return path.join(base, APP_RUNTIME_SLUG);
+    const base =
+      absoluteEnvDir(env.APPDATA, platform) ||
+      joinPlatform(platform, homedir, "AppData", "Roaming");
+    return joinPlatform(platform, base, APP_RUNTIME_SLUG);
   }
   if (platform === "darwin") {
-    return path.join(
+    return joinPlatform(
+      platform,
       homedir,
       "Library",
       "Application Support",
@@ -94,8 +181,9 @@ export function resolveConfigDir(
     );
   }
   const xdgConfig =
-    env.XDG_CONFIG_HOME?.trim() || path.join(homedir, ".config");
-  return path.join(xdgConfig, APP_RUNTIME_SLUG);
+    absoluteEnvDir(env.XDG_CONFIG_HOME, platform) ||
+    joinPlatform(platform, homedir, ".config");
+  return joinPlatform(platform, xdgConfig, APP_RUNTIME_SLUG);
 }
 
 /**

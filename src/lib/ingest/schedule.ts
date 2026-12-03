@@ -60,7 +60,15 @@ const defaultDeps: ScheduleDeps = {
   lastSuccessfulRunAt: getLastSuccessfulRunAt,
 };
 
-export type ScanStopReason = "cap" | "budget" | "exhausted";
+/**
+ * Why a paged scan stopped:
+ * - `exhausted`: a short page showed the source had nothing more.
+ * - `cap_reached`: the kept-row cap filled before the source ran out.
+ * - `page_budget`: `maxPages` pages were read and the last one was full.
+ *
+ * Only `exhausted` means the window was read completely.
+ */
+export type ScanStopReason = "exhausted" | "cap_reached" | "page_budget";
 
 export interface ScanResult extends CandidateScan {
   pages: number;
@@ -116,9 +124,34 @@ export function toOpenStatesDateTime(date: Date): string {
 }
 
 /**
+ * Warn when a scan stopped before reading the whole window, so an operator
+ * sees the incomplete window instead of silently losing rows.
+ */
+export function warnIfIncompleteScan(
+  source: string,
+  scan: Partial<ScanResult> & Pick<ScanResult, "stopReason">,
+  limits: { cap: number; maxPages?: number }
+): void {
+  if (scan.stopReason === "exhausted") return;
+  console.warn(`[ingest:${source}] scan stopped early (${scan.stopReason}); window is incomplete`, {
+    event: "ingest.scan.incomplete",
+    source,
+    stopReason: scan.stopReason,
+    pages: scan.pages ?? 0,
+    scanned: scan.scanned ?? 0,
+    kept: scan.kept?.length ?? 0,
+    cap: limits.cap,
+    maxPages: limits.maxPages ?? 0,
+  });
+}
+
+/**
  * Request pages one at a time, filtering each as it arrives, until the kept
  * cap is reached, the page budget is spent, or a short page shows the source
  * has nothing more. Every call is bounded by `maxPages`.
+ *
+ * A short page whose candidates all fit under the cap reports `exhausted`
+ * even if the cap is now full, because nothing was left unread.
  */
 export async function scanForCandidates(opts: {
   fetchPage: (pageIndex: number) => Promise<RawInstrument[]>;
@@ -127,12 +160,22 @@ export async function scanForCandidates(opts: {
   maxPages: number;
   delayMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** Label for the incomplete-window warning. */
+  source?: string;
 }): Promise<ScanResult> {
   const { fetchPage, pageSize, cap, maxPages, delayMs = 0 } = opts;
   const sleep = opts.sleep ?? defaultDeps.sleep;
   const kept: RawInstrument[] = [];
   let scanned = 0;
   let pages = 0;
+  const finish = (stopReason: ScanStopReason): ScanResult => {
+    const result: ScanResult = { kept, scanned, pages, stopReason };
+    warnIfIncompleteScan(opts.source ?? "scan", result, { cap, maxPages });
+    return result;
+  };
+
+  if (maxPages <= 0) return finish("page_budget");
+  if (cap <= 0) return finish("cap_reached");
 
   while (pages < maxPages) {
     if (pages > 0 && delayMs > 0) await sleep(delayMs);
@@ -140,18 +183,19 @@ export async function scanForCandidates(opts: {
     pages += 1;
     scanned += batch.length;
 
+    let overflow = 0;
     for (const row of selectCandidates(batch).kept) {
-      if (kept.length >= cap) break;
+      if (kept.length >= cap) {
+        overflow += 1;
+        continue;
+      }
       kept.push(row);
     }
-    if (kept.length >= cap) {
-      return { kept, scanned, pages, stopReason: "cap" };
-    }
-    if (batch.length < pageSize) {
-      return { kept, scanned, pages, stopReason: "exhausted" };
-    }
+    if (overflow > 0) return finish("cap_reached");
+    if (batch.length < pageSize) return finish("exhausted");
+    if (kept.length >= cap) return finish("cap_reached");
   }
-  return { kept, scanned, pages, stopReason: "budget" };
+  return finish("page_budget");
 }
 
 /**
@@ -170,6 +214,7 @@ export async function fetchCongressUntilCap(
     cap,
     maxPages: opts.maxPages,
     sleep: opts.sleep,
+    source: `congress.gov:${congress}`,
     fetchPage: (pageIndex) =>
       congressAdapter.fetch({
         congress,
@@ -198,6 +243,7 @@ export async function fetchOpenStatesUntilCap(
     maxPages: opts.maxPages,
     delayMs: opts.delayMs ?? OPENSTATES_PAGE_DELAY_MS,
     sleep: opts.sleep,
+    source: `openstates:${jurisdiction}`,
     fetchPage: (pageIndex) =>
       openStatesAdapter.fetch({
         jurisdiction,
@@ -221,7 +267,16 @@ export async function fetchLegiScanUntilCap(
   const { kept, scanned } = filterCandidates(
     fetchedBody === undefined ? await legiScanAdapter.fetch({ id: sessionId }) : mapLegiScanMasterList(fetchedBody)
   );
-  return { kept: kept.slice(0, cap), scanned };
+  const limit = cap > 0 ? cap : 0;
+  const result = { kept: kept.slice(0, limit), scanned };
+  if (kept.length > limit) {
+    warnIfIncompleteScan(
+      "legiscan",
+      { ...result, pages: 1, stopReason: "cap_reached" },
+      { cap: limit, maxPages: 1 }
+    );
+  }
+  return result;
 }
 
 /**

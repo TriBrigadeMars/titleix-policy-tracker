@@ -1,4 +1,8 @@
 import type { UserRole } from "@/lib/roles";
+import type {
+  InstrumentStatusValue,
+  InstrumentTypeValue,
+} from "@/lib/view-state";
 
 export interface Jurisdiction {
   id: string;
@@ -15,16 +19,14 @@ export interface IssueTag {
   description: string | null;
 }
 
-export type InstrumentType = "BILL" | "STATUTE" | "REGULATION";
+/** "BILL" | "STATUTE" | "REGULATION" — derived from `INSTRUMENT_TYPES`. */
+export type InstrumentType = InstrumentTypeValue;
 
-export type InstrumentStatus =
-  | "PROPOSED"
-  | "PASSED"
-  | "EFFECTIVE"
-  | "ENJOINED"
-  | "FAILED"
-  | "VETOED"
-  | "REPEALED";
+/**
+ * "PROPOSED" | "PASSED" | "EFFECTIVE" | "ENJOINED" | "FAILED" | "VETOED" |
+ * "REPEALED" — derived from `STATUSES` in `src/lib/view-state.ts`.
+ */
+export type InstrumentStatus = InstrumentStatusValue;
 
 export type TriageStatus = "UNREVIEWED" | "RELEVANT" | "NOT_RELEVANT";
 
@@ -80,6 +82,11 @@ export interface HeatmapSummary {
   issueTagCount: number;
   cellNoteCount: number;
   totalIssueTags: number;
+  /**
+   * Relevant count with only the review-state clamp applied. Present only when
+   * a non-default view filter produced `relevantCount`.
+   */
+  unfilteredCount?: number;
 }
 
 export interface UserSummary {

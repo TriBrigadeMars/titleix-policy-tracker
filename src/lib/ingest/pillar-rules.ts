@@ -1,0 +1,475 @@
+/**
+ * Word-bounded, multi-pillar candidate rules.
+ *
+ * Every pillar is matched locally against text the adapters already fetched,
+ * so enabling a pillar adds no upstream requests. Editors still decide
+ * `RELEVANT`; these rules only decide what enters the unreviewed queue.
+ *
+ * Matching runs on {@link normalizeCandidateText} output, which lowercases and
+ * turns punctuation into single spaces (`42 U.S.C. § 2000e-2` becomes
+ * `42 u s c 2000e 2`). Phrases match only on whole words, so `title 9` no
+ * longer matches `title 90`, `title vi` no longer matches `title vii`, `ada`
+ * no longer matches `canada`, and `dei` no longer matches `deidentified`.
+ */
+
+export const PILLAR_IDS = ["title_ix", "title_vi", "title_vii", "ada_504"] as const;
+export type PillarId = (typeof PILLAR_IDS)[number];
+
+/** Phase 0 ingests Title IX only unless `INGEST_PILLARS` says otherwise. */
+export const DEFAULT_ENABLED_PILLARS: readonly PillarId[] = ["title_ix"];
+
+export const CITATION_SCORE = 90;
+export const STRONG_SCORE = 75;
+export const CONTEXTUAL_SCORE = 50;
+export const EXTRA_HIT_BONUS = 5;
+export const MAX_SCORE = 100;
+export const DEFAULT_MIN_SCORE = 50;
+
+export interface PillarMatch {
+  pillarId: PillarId;
+  score: number;
+  /** Distinct rule labels that hit, in rule order: citations, strong, contextual. */
+  terms: string[];
+}
+
+export interface CitationRule {
+  /** Human-readable label reported in {@link PillarMatch.terms}. */
+  label: string;
+  /** Run against normalized text. */
+  pattern: RegExp;
+}
+
+export interface ContextualRule {
+  /** Any of these, word-bounded... */
+  terms: string[];
+  /** ...counts only if any of these also appears, word-bounded. */
+  requireAny: string[];
+}
+
+export interface SuppressRule {
+  /** Contextual or strong terms whose hits are discarded... */
+  terms: string[];
+  /** ...when any of these appears (a heading collision with another statute). */
+  whenAny: string[];
+  /**
+   * ...unless any of these also appear. An omnibus bill that names both the
+   * colliding heading and the genuine civil-rights statute must keep the
+   * genuine phrase; citations are never suppressed.
+   */
+  unlessAny?: string[];
+}
+
+export interface PillarRule {
+  pillarId: PillarId;
+  citations: CitationRule[];
+  strong: string[];
+  contextual: ContextualRule[];
+  suppressIf?: SuppressRule[];
+  minScore: number;
+}
+
+export function normalizeCandidateText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Whole-word phrase test. Both arguments must already be normalized (single
+ * spaces, no punctuation), so padding with spaces gives word boundaries.
+ */
+export function hasWordBoundedTerm(normalized: string, term: string): boolean {
+  if (!term) return false;
+  return ` ${normalized} `.includes(` ${term} `);
+}
+
+/**
+ * Phrases that mark a bill as a Title IX *candidate*. Editors still decide
+ * `RELEVANT`. This list only shrinks the unreviewed queue before upsert.
+ *
+ * Keep terms specific. A word like "education" would still ingest a session.
+ */
+export const TITLE_IX_TERMS = [
+  "title ix",
+  "title 9",
+  "titleix",
+  "education amendments of 1972",
+  "sex discrimination",
+  "sexual harassment",
+  "gender identity",
+  "sexual orientation",
+  "transgender athlete",
+  "transgender student",
+  "women and girls in sports",
+  "girls in sports",
+  "women's sports",
+  "womens sports",
+  "athletics eligibility",
+  "sex-separated",
+  "sex separated",
+  "biological sex",
+  // Irregular plural: `withPlurals` appends only a plain `s` and skips
+  // short last tokens, so `biological sexes` needs to be listed explicitly.
+  "biological sexes",
+  "locker room",
+  "locker rooms",
+  "pregnant student",
+  "pregnancy discrimination",
+  "parental status",
+  "dear colleague",
+  "office for civil rights",
+  "title ix coordinator",
+] as const;
+
+/**
+ * The old matcher used substring search, so `transgender athlete` also caught
+ * `transgender athletes`. Adding a plain `s` plural to each strong phrase keeps
+ * that recall under word-bounded matching.
+ */
+function withPlurals(terms: readonly string[]): string[] {
+  const out = new Set<string>();
+  for (const raw of terms) {
+    const term = normalizeCandidateText(raw);
+    if (!term) continue;
+    out.add(term);
+    const last = term.split(" ").at(-1) ?? "";
+    // Skip acronyms (`eeoc`→`eeocs`), roman numerals (`title ix`→`title ixs`),
+    // digits (`title 9`), and words that already end in s.
+    if (last.length <= 4 || /\d/.test(last)) continue;
+    if (/[a-rt-z]$/.test(last)) out.add(`${term}s`);
+  }
+  return [...out];
+}
+
+function normalizeAll(terms: readonly string[]): string[] {
+  return [...new Set(terms.map(normalizeCandidateText).filter(Boolean))];
+}
+
+// `u ?s ?c` accepts `usc`, `u s c` (from `U.S.C.`) and partial spacing; the
+// same for `c ?f ?r`. An optional `sec`/`section`/`part` may sit before the
+// section number.
+// Optional spaces cover `U.S.C.`, `USC`, and compact `20USC1681` after
+// normalize. An optional sec/section/part may sit before the number.
+const USC = "u ?s ?c ?(?:(?:sec(?:tion)?s?|parts?) )?";
+const CFR = "c ?f ?r ?(?:(?:parts?|sec(?:tion)?s?) )?";
+
+function usc(title: number, section: string): RegExp {
+  return new RegExp(`\\b${title} ?${USC}${section}\\b`);
+}
+
+function cfr(title: number, part: string): RegExp {
+  return new RegExp(`\\b${title} ?${CFR}${part}\\b`);
+}
+
+const EDUCATION_WORDS = [
+  "school",
+  "schools",
+  "student",
+  "students",
+  "university",
+  "universities",
+  "college",
+  "colleges",
+  "campus",
+  "education",
+  "educational",
+  "k 12",
+];
+
+const PROGRAM_WORDS = [...EDUCATION_WORDS, "program", "programs"];
+
+const WORKPLACE_WORDS = [
+  "workplace",
+  "workplaces",
+  "employer",
+  "employers",
+  "employee",
+  "employees",
+  "employment",
+  "hiring",
+];
+
+const DISABILITY_WORDS = ["disability", "disabilities"];
+
+const DISABILITY_CONTEXT_WORDS = [
+  ...EDUCATION_WORDS,
+  "employment",
+  "employer",
+  "employers",
+  "employee",
+  "employees",
+  "workplace",
+  "access",
+  "accessibility",
+  "accessible",
+  "accommodation",
+  "accommodations",
+];
+
+export const PILLAR_RULES: Record<PillarId, PillarRule> = {
+  title_ix: {
+    pillarId: "title_ix",
+    citations: [
+      // Title IX is codified at 20 U.S.C. §§ 1681–1688.
+      { label: "20 U.S.C. 1681", pattern: usc(20, "168[1-8]") },
+      { label: "34 C.F.R. Part 106", pattern: cfr(34, "106") },
+    ],
+    strong: withPlurals(TITLE_IX_TERMS),
+    contextual: [],
+    minScore: DEFAULT_MIN_SCORE,
+  },
+  title_vi: {
+    pillarId: "title_vi",
+    citations: [
+      { label: "42 U.S.C. 2000d", pattern: usc(42, "2000d") },
+      { label: "34 C.F.R. Part 100", pattern: cfr(34, "100") },
+      { label: "45 C.F.R. Part 80", pattern: cfr(45, "80") },
+      { label: "45 C.F.R. Part 92", pattern: cfr(45, "92") },
+      { label: "section 1557", pattern: /\bsection 1557\b/ },
+    ],
+    strong: withPlurals([
+      "race color or national origin",
+      "limited english proficiency",
+      "language access",
+      "english learner",
+      "affirmative action",
+      "race conscious",
+      "critical race theory",
+      "divisive concepts",
+      "shared ancestry",
+    ]),
+    contextual: [
+      { terms: ["title vi"], requireAny: ["civil rights act"] },
+      {
+        terms: ["dei", "diversity equity and inclusion"],
+        requireAny: EDUCATION_WORDS,
+      },
+      { terms: ["disparate impact"], requireAny: PROGRAM_WORDS },
+    ],
+    // HEA Title VI is international education, not civil rights — unless the
+    // same bill also names Title VI of the Civil Rights Act.
+    suppressIf: [
+      {
+        terms: ["title vi"],
+        whenAny: ["higher education act"],
+        unlessAny: ["civil rights act"],
+      },
+    ],
+    minScore: DEFAULT_MIN_SCORE,
+  },
+  title_vii: {
+    pillarId: "title_vii",
+    citations: [
+      { label: "42 U.S.C. 2000e", pattern: usc(42, "2000e") },
+      { label: "29 C.F.R. Part 1604", pattern: cfr(29, "1604") },
+      { label: "29 C.F.R. Part 1605", pattern: cfr(29, "1605") },
+      { label: "29 C.F.R. Part 1606", pattern: cfr(29, "1606") },
+      { label: "29 C.F.R. Part 1608", pattern: cfr(29, "1608") },
+      { label: "29 C.F.R. Part 1636", pattern: cfr(29, "1636") },
+      // 29 U.S.C. § 206(d) normalizes to `29 u s c 206 d`.
+      { label: "29 U.S.C. 206(d)", pattern: usc(29, "206 d") },
+    ],
+    strong: withPlurals([
+      "equal employment opportunity",
+      "eeoc",
+      "pregnant workers fairness act",
+      "pwfa",
+      "pay transparency",
+      "salary range",
+      "salary history",
+      "equal pay",
+      "employment discrimination",
+      "fair employment",
+      "crown act",
+    ]),
+    contextual: [
+      { terms: ["title vii"], requireAny: ["civil rights act"] },
+      { terms: ["harassment", "retaliation", "dei"], requireAny: WORKPLACE_WORDS },
+    ],
+    // PHSA Title VII is health-professions training, not employment — unless
+    // the same bill also names Title VII of the Civil Rights Act.
+    suppressIf: [
+      {
+        terms: ["title vii"],
+        whenAny: ["public health service act"],
+        unlessAny: ["civil rights act"],
+      },
+    ],
+    minScore: DEFAULT_MIN_SCORE,
+  },
+  ada_504: {
+    pillarId: "ada_504",
+    citations: [
+      // ADA is codified at 42 U.S.C. §§ 12101–12213 (121xx findings and
+      // titles I–III, 122xx miscellaneous). Sections 12214 and up belong to
+      // other statutes, so the miscellaneous range must stop at 12213.
+      {
+        label: "42 U.S.C. 12101-12213",
+        pattern: usc(42, "(?:121\\d\\d|122(?:0\\d|1[0-3]))"),
+      },
+      { label: "29 U.S.C. 794", pattern: usc(29, "794") },
+      { label: "28 C.F.R. Part 35", pattern: cfr(28, "35") },
+      { label: "28 C.F.R. Part 36", pattern: cfr(28, "36") },
+      { label: "34 C.F.R. Part 104", pattern: cfr(34, "104") },
+      { label: "45 C.F.R. Part 84", pattern: cfr(45, "84") },
+      { label: "29 C.F.R. Part 1630", pattern: cfr(29, "1630") },
+    ],
+    // Never the bare word "idea": only the full IDEA name is strong.
+    strong: withPlurals([
+      "americans with disabilities act",
+      "rehabilitation act",
+      "reasonable accommodation",
+      "individuals with disabilities education act",
+      "individualized education program",
+      "subminimum wage",
+      "wcag",
+      "web accessibility",
+      "digital accessibility",
+      "olmstead",
+      "home and community based services",
+      "service animal",
+    ]),
+    contextual: [
+      { terms: ["ada"], requireAny: DISABILITY_WORDS },
+      {
+        terms: ["section 504"],
+        requireAny: ["rehabilitation act", ...DISABILITY_WORDS],
+      },
+      // Bare "disability" needs a school/work/access word, which leaves out
+      // veterans' compensation and disability insurance bills.
+      { terms: DISABILITY_WORDS, requireAny: DISABILITY_CONTEXT_WORDS },
+      {
+        terms: ["iep", "ieps"],
+        requireAny: [...EDUCATION_WORDS, "special education", ...DISABILITY_WORDS],
+      },
+      {
+        terms: ["hcbs"],
+        requireAny: ["medicaid", "waiver", "waivers", ...DISABILITY_WORDS],
+      },
+    ],
+    minScore: DEFAULT_MIN_SCORE,
+  },
+};
+
+interface CompiledRule {
+  pillarId: PillarId;
+  citations: CitationRule[];
+  strong: string[];
+  contextual: { terms: string[]; requireAny: string[] }[];
+  suppressIf: { terms: Set<string>; whenAny: string[]; unlessAny: string[] }[];
+  minScore: number;
+}
+
+function compile(rule: PillarRule): CompiledRule {
+  return {
+    pillarId: rule.pillarId,
+    citations: rule.citations,
+    strong: normalizeAll(rule.strong),
+    contextual: rule.contextual.map((c) => ({
+      terms: normalizeAll(c.terms),
+      requireAny: normalizeAll(c.requireAny),
+    })),
+    suppressIf: (rule.suppressIf ?? []).map((s) => ({
+      terms: new Set(normalizeAll(s.terms)),
+      whenAny: normalizeAll(s.whenAny),
+      unlessAny: normalizeAll(s.unlessAny ?? []),
+    })),
+    minScore: rule.minScore,
+  };
+}
+
+const COMPILED: Record<PillarId, CompiledRule> = {
+  title_ix: compile(PILLAR_RULES.title_ix),
+  title_vi: compile(PILLAR_RULES.title_vi),
+  title_vii: compile(PILLAR_RULES.title_vii),
+  ada_504: compile(PILLAR_RULES.ada_504),
+};
+
+export function isPillarId(value: string): value is PillarId {
+  return (PILLAR_IDS as readonly string[]).includes(value);
+}
+
+/**
+ * Reads `INGEST_PILLARS` (comma-separated pillar ids). Unknown ids are
+ * ignored. Unset, blank, or entirely unknown values fall back to Title IX only.
+ */
+export function enabledPillarsFromEnv(
+  env: Record<string, string | undefined> = process.env
+): PillarId[] {
+  const raw = env.INGEST_PILLARS;
+  if (!raw?.trim()) return [...DEFAULT_ENABLED_PILLARS];
+  const ids = raw
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(isPillarId);
+  return ids.length ? [...new Set(ids)] : [...DEFAULT_ENABLED_PILLARS];
+}
+
+function anyTerm(normalized: string, terms: readonly string[]): boolean {
+  return terms.some((t) => hasWordBoundedTerm(normalized, t));
+}
+
+/** Score one pillar against already-normalized text, or `null` on no match. */
+export function scorePillar(normalized: string, pillarId: PillarId): PillarMatch | null {
+  if (!normalized) return null;
+  const rule = COMPILED[pillarId];
+
+  const suppressed = new Set<string>();
+  for (const s of rule.suppressIf) {
+    if (!anyTerm(normalized, s.whenAny)) continue;
+    if (anyTerm(normalized, s.unlessAny)) continue;
+    for (const t of s.terms) suppressed.add(t);
+  }
+
+  const hits: string[] = [];
+  let base = 0;
+  const hit = (label: string, score: number) => {
+    if (hits.includes(label)) return;
+    hits.push(label);
+    if (score > base) base = score;
+  };
+
+  for (const c of rule.citations) {
+    if (c.pattern.test(normalized)) hit(c.label, CITATION_SCORE);
+  }
+  for (const term of rule.strong) {
+    if (!suppressed.has(term) && hasWordBoundedTerm(normalized, term)) {
+      hit(term, STRONG_SCORE);
+    }
+  }
+  for (const c of rule.contextual) {
+    if (!anyTerm(normalized, c.requireAny)) continue;
+    for (const term of c.terms) {
+      if (!suppressed.has(term) && hasWordBoundedTerm(normalized, term)) {
+        hit(term, CONTEXTUAL_SCORE);
+      }
+    }
+  }
+
+  if (!hits.length) return null;
+  const score = Math.min(MAX_SCORE, base + EXTRA_HIT_BONUS * (hits.length - 1));
+  if (score < rule.minScore) return null;
+  return { pillarId, score, terms: hits };
+}
+
+/**
+ * Every enabled pillar the title and summary match, in {@link PILLAR_IDS}
+ * order. An empty array means the row is not a candidate for any pillar.
+ */
+export function matchPillars(
+  title: string,
+  summary?: string | null,
+  enabled: readonly PillarId[] = enabledPillarsFromEnv()
+): PillarMatch[] {
+  const normalized = normalizeCandidateText(`${title} ${summary ?? ""}`);
+  if (!normalized) return [];
+  const out: PillarMatch[] = [];
+  for (const id of PILLAR_IDS) {
+    if (!enabled.includes(id)) continue;
+    const m = scorePillar(normalized, id);
+    if (m) out.push(m);
+  }
+  return out;
+}

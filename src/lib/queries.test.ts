@@ -1,10 +1,66 @@
-import { describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type Mock,
+} from "vitest";
+
+/**
+ * A model delegate as these tests see it: every method is a Vitest mock.
+ * The PGlite suite swaps in the real PrismaClient delegates, which it only
+ * calls (never inspects as mocks), so the swap narrows through `unknown`.
+ */
+type MockDelegate = Record<string, Mock>;
+
+type PrismaTestDouble = {
+  instrument: MockDelegate;
+  ingestRun: MockDelegate;
+  jurisdiction: MockDelegate;
+  cellNote: MockDelegate;
+  issueTag: MockDelegate;
+  $queryRaw: Mock;
+};
+
+const { prismaMock } = vi.hoisted(() => ({
+  prismaMock: {
+    instrument: { groupBy: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() },
+    ingestRun: { findFirst: vi.fn() },
+    jurisdiction: { findMany: vi.fn() },
+    cellNote: { groupBy: vi.fn() },
+    issueTag: { count: vi.fn() },
+    $queryRaw: vi.fn(),
+  } as PrismaTestDouble,
+}));
+
+/** Install a real PrismaClient delegate where the tests expect a mock. */
+function asTestDouble<T>(real: unknown): T {
+  return real as T;
+}
+
+vi.mock("@/lib/db", () => ({ prisma: prismaMock }));
+
+import { Prisma } from "@prisma/client";
 import {
   cellNoteComparisonWhere,
+  getComparisonFilterSummary,
+  getHeatmapSummaries,
+  getInstrumentsForComparison,
+  getPublicFreshness,
   instrumentComparisonWhere,
   instrumentTriageWhere,
+  instrumentViewSql,
+  instrumentViewWhere,
+  isEmptyViewFilter,
   userListWhere,
 } from "./queries";
+import {
+  bootstrapLocalPGlite,
+  type LocalDatabaseHandle,
+} from "./local-runtime/pglite-bootstrap";
 
 describe("instrumentComparisonWhere", () => {
   it("always scopes to the named jurisdictions and Title IX-relevant rows", () => {
@@ -163,3 +219,533 @@ describe("userListWhere", () => {
   });
 });
 
+
+describe("instrumentViewWhere", () => {
+  it("matches the legacy comparison WHERE when no filter is set", () => {
+    expect(instrumentViewWhere({ jurisdictionIds: ["j1", "j2"] })).toEqual(
+      instrumentComparisonWhere({ jurisdictionIds: ["j1", "j2"], issueTagIds: [] })
+    );
+  });
+
+  it("compiles status, type and source filters", () => {
+    expect(
+      instrumentViewWhere({
+        jurisdictionIds: ["j1"],
+        statuses: ["PASSED", "EFFECTIVE"],
+        types: ["STATUTE"],
+        sources: ["legiscan"],
+      })
+    ).toEqual({
+      jurisdictionId: { in: ["j1"] },
+      triageStatus: "RELEVANT",
+      status: { in: ["PASSED", "EFFECTIVE"] },
+      type: { in: ["STATUTE"] },
+      source: { in: ["legiscan"] },
+    });
+  });
+
+  it("includes unreviewed (never not-relevant) rows for rv=all", () => {
+    expect(
+      instrumentViewWhere({ jurisdictionIds: ["j1"], reviewState: "all" })
+    ).toEqual({
+      jurisdictionId: { in: ["j1"] },
+      triageStatus: { in: ["RELEVANT", "UNREVIEWED"] },
+    });
+  });
+
+  it("uses one some-in clause for OR tag logic", () => {
+    expect(
+      instrumentViewWhere({
+        jurisdictionIds: ["j1"],
+        tagIds: ["t1", "t2"],
+        tagLogic: "or",
+      })
+    ).toEqual({
+      jurisdictionId: { in: ["j1"] },
+      triageStatus: "RELEVANT",
+      issueTags: { some: { issueTagId: { in: ["t1", "t2"] } } },
+    });
+  });
+
+  it("uses N ANDed some clauses (never every) for AND tag logic", () => {
+    const where = instrumentViewWhere({
+      jurisdictionIds: ["j1"],
+      tagIds: ["t1", "t2", "t3"],
+      tagLogic: "and",
+    });
+    expect(where).toEqual({
+      jurisdictionId: { in: ["j1"] },
+      triageStatus: "RELEVANT",
+      AND: [
+        { issueTags: { some: { issueTagId: "t1" } } },
+        { issueTags: { some: { issueTagId: "t2" } } },
+        { issueTags: { some: { issueTagId: "t3" } } },
+      ],
+    });
+    expect(JSON.stringify(where)).not.toContain("every");
+  });
+
+  it("combines AND tag logic with status and source filters", () => {
+    expect(
+      instrumentViewWhere({
+        jurisdictionIds: ["j1"],
+        statuses: ["PASSED"],
+        sources: ["legiscan"],
+        tagIds: ["t1", "t2"],
+        tagLogic: "and",
+      })
+    ).toEqual({
+      jurisdictionId: { in: ["j1"] },
+      triageStatus: "RELEVANT",
+      status: { in: ["PASSED"] },
+      source: { in: ["legiscan"] },
+      AND: [
+        { issueTags: { some: { issueTagId: "t1" } } },
+        { issueTags: { some: { issueTagId: "t2" } } },
+      ],
+    });
+  });
+
+  it("omits the jurisdiction clause when no ids are given (heatmap)", () => {
+    expect(instrumentViewWhere({ statuses: ["PROPOSED"] })).toEqual({
+      triageStatus: "RELEVANT",
+      status: { in: ["PROPOSED"] },
+    });
+  });
+});
+
+describe("isEmptyViewFilter", () => {
+  it("treats missing and default filters as empty", () => {
+    expect(isEmptyViewFilter(undefined)).toBe(true);
+    expect(
+      isEmptyViewFilter({ statuses: [], reviewState: "verified", tagLogic: "and" })
+    ).toBe(true);
+    expect(isEmptyViewFilter({ sources: ["fixture"] })).toBe(false);
+    expect(isEmptyViewFilter({ reviewState: "all" })).toBe(false);
+  });
+});
+
+describe("query functions", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("getInstrumentsForComparison keeps the legacy WHERE without a filter", async () => {
+    prismaMock.instrument.findMany.mockResolvedValue([]);
+    await getInstrumentsForComparison({ jurisdictionIds: ["j1", "j2"] });
+    expect(prismaMock.instrument.findMany.mock.calls[0][0].where).toEqual({
+      jurisdictionId: { in: ["j1", "j2"] },
+      triageStatus: "RELEVANT",
+    });
+  });
+
+  it("getInstrumentsForComparison pushes a filter into the WHERE", async () => {
+    prismaMock.instrument.findMany.mockResolvedValue([]);
+    await getInstrumentsForComparison({
+      jurisdictionIds: ["j1"],
+      filter: { statuses: ["ENJOINED"] },
+    });
+    expect(prismaMock.instrument.findMany.mock.calls[0][0].where).toEqual({
+      jurisdictionId: { in: ["j1"] },
+      triageStatus: "RELEVANT",
+      status: { in: ["ENJOINED"] },
+    });
+  });
+
+  it("getComparisonFilterSummary returns total and shown per jurisdiction", async () => {
+    prismaMock.instrument.groupBy
+      .mockResolvedValueOnce([
+        { jurisdictionId: "j1", _count: { id: 5 } },
+        { jurisdictionId: "j2", _count: { id: 2 } },
+      ])
+      .mockResolvedValueOnce([{ jurisdictionId: "j2", _count: { id: 1 } }]);
+
+    const summary = await getComparisonFilterSummary(["j1", "j2", "j3"], {
+      statuses: ["ENJOINED"],
+    });
+
+    expect(summary).toEqual([
+      { jurisdictionId: "j1", total: 5, shown: 0, untaggedHidden: 0 },
+      { jurisdictionId: "j2", total: 2, shown: 1, untaggedHidden: 0 },
+      { jurisdictionId: "j3", total: 0, shown: 0, untaggedHidden: 0 },
+    ]);
+    // Only the two groupBy calls run without a tag filter.
+    expect(prismaMock.instrument.groupBy).toHaveBeenCalledTimes(2);
+    expect(prismaMock.instrument.groupBy.mock.calls[0][0].where).toEqual({
+      jurisdictionId: { in: ["j1", "j2", "j3"] },
+      triageStatus: "RELEVANT",
+    });
+  });
+
+  it("getComparisonFilterSummary counts untagged rows hidden by a tag filter", async () => {
+    prismaMock.instrument.groupBy
+      .mockResolvedValueOnce([{ jurisdictionId: "j1", _count: { id: 4 } }])
+      .mockResolvedValueOnce([{ jurisdictionId: "j1", _count: { id: 1 } }])
+      .mockResolvedValueOnce([{ jurisdictionId: "j1", _count: { id: 2 } }]);
+
+    const summary = await getComparisonFilterSummary(["j1"], {
+      tagIds: ["t1"],
+    });
+
+    expect(summary).toEqual([
+      { jurisdictionId: "j1", total: 4, shown: 1, untaggedHidden: 2 },
+    ]);
+    expect(prismaMock.instrument.groupBy.mock.calls[2][0].where).toEqual({
+      jurisdictionId: { in: ["j1"] },
+      triageStatus: "RELEVANT",
+      issueTags: { none: {} },
+    });
+  });
+
+  it("getComparisonFilterSummary skips the database for no jurisdictions", async () => {
+    expect(await getComparisonFilterSummary([], {})).toEqual([]);
+    expect(prismaMock.instrument.groupBy).not.toHaveBeenCalled();
+  });
+
+  it("getPublicFreshness excludes geo: ingest runs", async () => {
+    prismaMock.ingestRun.findFirst.mockResolvedValue(null);
+    prismaMock.instrument.findFirst.mockResolvedValue(null);
+
+    await getPublicFreshness();
+
+    const wheres = prismaMock.ingestRun.findFirst.mock.calls.map(
+      (call) => (call[0] as { where: { NOT: unknown } }).where
+    );
+    expect(wheres).toHaveLength(2);
+    for (const where of wheres) {
+      expect(where.NOT).toEqual({ source: { startsWith: "geo:" } });
+    }
+  });
+
+  it("getHeatmapSummaries with no filter keeps the original unfiltered queries", async () => {
+    prismaMock.jurisdiction.findMany.mockResolvedValue([
+      { id: "j1", code: "CA", name: "California", level: "STATE" },
+    ]);
+    prismaMock.instrument.groupBy
+      .mockResolvedValueOnce([{ jurisdictionId: "j1", _count: { id: 3 } }])
+      .mockResolvedValueOnce([{ jurisdictionId: "j1", _count: { id: 1 } }]);
+    prismaMock.$queryRaw.mockResolvedValue([
+      { jurisdiction_id: "j1", tag_count: BigInt(2) },
+    ]);
+    prismaMock.cellNote.groupBy.mockResolvedValue([]);
+    prismaMock.issueTag.count.mockResolvedValue(8);
+
+    const [row] = await getHeatmapSummaries();
+
+    expect(row).toEqual({
+      jurisdictionId: "j1",
+      jurisdiction: { id: "j1", code: "CA", name: "California", level: "STATE" },
+      relevantCount: 3,
+      pendingCount: 1,
+      issueTagCount: 2,
+      cellNoteCount: 0,
+      totalIssueTags: 8,
+    });
+    expect(prismaMock.instrument.groupBy.mock.calls[0][0].where).toEqual({
+      triageStatus: "RELEVANT",
+    });
+  });
+
+  it("getHeatmapSummaries with a filter reports filtered and unfiltered counts", async () => {
+    prismaMock.jurisdiction.findMany.mockResolvedValue([
+      { id: "j1", code: "CA", name: "California", level: "STATE" },
+    ]);
+    prismaMock.instrument.groupBy
+      .mockResolvedValueOnce([{ jurisdictionId: "j1", _count: { id: 5 } }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+    prismaMock.$queryRaw.mockResolvedValue([]);
+    prismaMock.cellNote.groupBy.mockResolvedValue([]);
+
+    const [row] = await getHeatmapSummaries({
+      statuses: ["ENJOINED"],
+      tagIds: ["t1", "t2"],
+    });
+
+    expect(row).toMatchObject({
+      relevantCount: 0,
+      unfilteredCount: 5,
+      totalIssueTags: 2,
+    });
+    expect(prismaMock.issueTag.count).not.toHaveBeenCalled();
+    expect(prismaMock.instrument.groupBy.mock.calls[1][0].where).toEqual({
+      triageStatus: "RELEVANT",
+      status: { in: ["ENJOINED"] },
+      issueTags: { some: { issueTagId: { in: ["t1", "t2"] } } },
+    });
+  });
+});
+
+function sqlLeaves(sql: Prisma.Sql): { text: string; values: unknown[] } {
+  const chunks: string[] = [];
+  const values: unknown[] = [];
+  const walk = (node: Prisma.Sql) => {
+    const strings = node.strings;
+    const nodeValues = node.values;
+    for (let i = 0; i < strings.length; i++) {
+      chunks.push(strings[i]);
+      if (i < nodeValues.length) {
+        const value = nodeValues[i];
+        if (
+          value &&
+          typeof value === "object" &&
+          "strings" in value &&
+          "values" in value
+        ) {
+          walk(value as Prisma.Sql);
+        } else {
+          chunks.push("?");
+          values.push(value);
+        }
+      }
+    }
+  };
+  walk(sql);
+  return { text: chunks.join(""), values };
+}
+
+describe("instrumentViewSql", () => {
+  it("parameterizes filter values instead of interpolating them", () => {
+    const injection = "PASSED'; DROP TABLE instruments; --";
+    const { text, values } = sqlLeaves(
+      instrumentViewSql({
+        statuses: ["ENJOINED"],
+        types: ["BILL"],
+        sources: [injection],
+        tagIds: ["tag-a", "tag-b"],
+        tagLogic: "or",
+      })
+    );
+    expect(text).toContain("i.status::text IN");
+    expect(text).toContain("i.type::text IN");
+    expect(text).toContain("EXISTS");
+    expect(text).not.toContain("DROP TABLE");
+    expect(values).toContain("ENJOINED");
+    expect(values).toContain("BILL");
+    expect(values).toContain(injection);
+    expect(values).toEqual(expect.arrayContaining(["tag-a", "tag-b"]));
+  });
+
+  it("emits AND EXISTS clauses for tagLogic=and", () => {
+    const { text, values } = sqlLeaves(
+      instrumentViewSql({ tagIds: ["t1", "t2"], tagLogic: "and" })
+    );
+    expect(text.match(/EXISTS/g)).toHaveLength(2);
+    expect(text).toContain(" AND ");
+    expect(values).toEqual(["t1", "t2"]);
+  });
+
+  it("ignores statuses that are not instrument enums", () => {
+    const { text, values } = sqlLeaves(
+      instrumentViewSql({
+        statuses: ["ENJOINED", "NOT_A_STATUS" as never],
+      })
+    );
+    expect(values).toEqual(["ENJOINED"]);
+    expect(text).not.toContain("NOT_A_STATUS");
+  });
+});
+
+function restorePrismaMock() {
+  prismaMock.instrument = {
+    groupBy: vi.fn(),
+    findMany: vi.fn(),
+    findFirst: vi.fn(),
+  };
+  prismaMock.ingestRun = { findFirst: vi.fn() };
+  prismaMock.jurisdiction = { findMany: vi.fn() };
+  prismaMock.cellNote = { groupBy: vi.fn() };
+  prismaMock.issueTag = { count: vi.fn() };
+  prismaMock.$queryRaw = vi.fn();
+}
+
+describe("getHeatmapSummaries against in-memory PGlite", () => {
+  let handle: LocalDatabaseHandle;
+
+  beforeAll(async () => {
+    handle = await bootstrapLocalPGlite({
+      inMemory: true,
+      seedOnFirstRun: false,
+    });
+    const db = handle.prisma;
+    prismaMock.instrument = asTestDouble<MockDelegate>(db.instrument);
+    prismaMock.jurisdiction = asTestDouble<MockDelegate>(db.jurisdiction);
+    prismaMock.cellNote = asTestDouble<MockDelegate>(db.cellNote);
+    prismaMock.issueTag = asTestDouble<MockDelegate>(db.issueTag);
+    prismaMock.ingestRun = asTestDouble<MockDelegate>(db.ingestRun);
+    prismaMock.$queryRaw = asTestDouble<Mock>(db.$queryRaw.bind(db));
+
+    const ca = await db.jurisdiction.create({
+      data: { id: "j-ca", code: "CA", name: "California", level: "STATE" },
+    });
+    await db.jurisdiction.create({
+      data: { id: "j-tx", code: "TX", name: "Texas", level: "STATE" },
+    });
+    const coverage = await db.issueTag.create({
+      data: {
+        id: "tag-cov",
+        slug: "coverage",
+        label: "Coverage",
+        sortOrder: 1,
+      },
+    });
+    const athletics = await db.issueTag.create({
+      data: {
+        id: "tag-ath",
+        slug: "athletics",
+        label: "Athletics",
+        sortOrder: 2,
+      },
+    });
+
+    const add = (data: {
+      identifier: string;
+      status?: "PASSED" | "ENJOINED" | "PROPOSED";
+      triageStatus?: "RELEVANT" | "UNREVIEWED" | "NOT_RELEVANT";
+      tagIds?: string[];
+    }) =>
+      db.instrument.create({
+        data: {
+          jurisdictionId: ca.id,
+          type: "BILL",
+          identifier: data.identifier,
+          title: data.identifier,
+          status: data.status ?? "PASSED",
+          triageStatus: data.triageStatus ?? "RELEVANT",
+          source: "fixture",
+          sourceId: data.identifier,
+          issueTags: data.tagIds
+            ? { create: data.tagIds.map((issueTagId) => ({ issueTagId })) }
+            : undefined,
+        },
+      });
+
+    await add({ identifier: "HB-COV", tagIds: [coverage.id] });
+    await add({
+      identifier: "HB-ATH-ENJ",
+      status: "ENJOINED",
+      tagIds: [athletics.id],
+    });
+    await add({
+      identifier: "HB-BOTH",
+      tagIds: [coverage.id, athletics.id],
+    });
+    await add({ identifier: "HB-UNTAGGED" });
+    await add({
+      identifier: "HB-UNREV",
+      triageStatus: "UNREVIEWED",
+      tagIds: [coverage.id],
+    });
+    await add({
+      identifier: "HB-NR",
+      triageStatus: "NOT_RELEVANT",
+      tagIds: [coverage.id],
+    });
+    await add({
+      identifier: "HB-PROP",
+      status: "PROPOSED",
+      tagIds: [coverage.id],
+    });
+  }, 120_000);
+
+  afterAll(async () => {
+    // try/finally: `restorePrismaMock()` must run even if closing the handle
+    // throws, and the handle must close even if a seed or test failed —
+    // otherwise an open PGlite instance can hang the Vitest worker and the
+    // real client methods can leak into any later mocked assertions.
+    try {
+      await handle?.close();
+    } finally {
+      restorePrismaMock();
+    }
+  });
+
+  it("filters heatmap counts with real enum-cast SQL (OR tags, AND tags, review clamp)", async () => {
+    const byCode = async (filter?: Parameters<typeof getHeatmapSummaries>[0]) => {
+      const rows = await getHeatmapSummaries(filter);
+      return Object.fromEntries(rows.map((r) => [r.jurisdiction.code, r]));
+    };
+
+    const enjoined = await byCode({ statuses: ["ENJOINED"] });
+    expect(enjoined.CA.relevantCount).toBe(1);
+    // RELEVANT rows: coverage, enjoined-athletics, both, untagged, proposed
+    expect(enjoined.CA.unfilteredCount).toBe(5);
+    expect(enjoined.TX.relevantCount).toBe(0);
+
+    const orTags = await byCode({
+      tagIds: ["tag-cov", "tag-ath"],
+      tagLogic: "or",
+    });
+    // coverage, athletics-enjoined, both, proposed — not untagged / unreviewed / not-relevant
+    expect(orTags.CA.relevantCount).toBe(4);
+    expect(orTags.CA.unfilteredCount).toBe(5);
+
+    const andTags = await byCode({
+      tagIds: ["tag-cov", "tag-ath"],
+      tagLogic: "and",
+    });
+    expect(andTags.CA.relevantCount).toBe(1);
+    expect(andTags.CA.issueTagCount).toBe(2);
+
+    const verifiedCoverage = await byCode({ tagIds: ["tag-cov"] });
+    expect(verifiedCoverage.CA.relevantCount).toBe(3);
+
+    const allReview = await byCode({
+      tagIds: ["tag-cov"],
+      reviewState: "all",
+    });
+    expect(allReview.CA.relevantCount).toBe(4);
+    // RELEVANT + UNREVIEWED (not NOT_RELEVANT)
+    expect(allReview.CA.unfilteredCount).toBe(6);
+  });
+
+  it("combines tag AND logic with status and source filters end to end", async () => {
+    const byCode = async (filter: Parameters<typeof getHeatmapSummaries>[0]) => {
+      const rows = await getHeatmapSummaries(filter);
+      return Object.fromEntries(rows.map((r) => [r.jurisdiction.code, r]));
+    };
+
+    const combined = await byCode({
+      statuses: ["PASSED"],
+      sources: ["fixture"],
+      tagIds: ["tag-cov", "tag-ath"],
+      tagLogic: "and",
+    });
+    // Only HB-BOTH is PASSED + fixture + both tags.
+    expect(combined.CA.relevantCount).toBe(1);
+    expect(combined.CA.unfilteredCount).toBe(5);
+
+    const none = await byCode({
+      statuses: ["ENJOINED"],
+      sources: ["fixture"],
+      tagIds: ["tag-cov", "tag-ath"],
+      tagLogic: "and",
+    });
+    // HB-ATH-ENJ is ENJOINED but lacks coverage; HB-BOTH has both tags but is PASSED.
+    expect(none.CA.relevantCount).toBe(0);
+    expect(none.CA.unfilteredCount).toBe(5);
+  });
+
+  it("getComparisonFilterSummary reports shown and untaggedHidden on the real schema", async () => {
+    const summary = await getComparisonFilterSummary(["j-ca"], {
+      tagIds: ["tag-cov"],
+    });
+    // total: 5 RELEVANT; shown: HB-COV, HB-BOTH, HB-PROP (coverage tag);
+    // untaggedHidden: HB-UNTAGGED passes the non-tag filters but has no tag.
+    expect(summary).toEqual([
+      { jurisdictionId: "j-ca", total: 5, shown: 3, untaggedHidden: 1 },
+    ]);
+
+    const combined = await getComparisonFilterSummary(["j-ca"], {
+      statuses: ["PROPOSED"],
+      sources: ["fixture"],
+      tagIds: ["tag-cov"],
+    });
+    // Only HB-PROP is PROPOSED with the coverage tag. HB-UNTAGGED is PASSED,
+    // so the status filter already hides it: the tag filter hides nothing new
+    // and untaggedHidden must stay 0.
+    expect(combined).toEqual([
+      { jurisdictionId: "j-ca", total: 5, shown: 1, untaggedHidden: 0 },
+    ]);
+  });
+});

@@ -17,6 +17,7 @@ import {
 } from "@/components/cell-note-editor";
 import { MatrixCell } from "@/components/matrix-cell";
 import { InstrumentCard } from "@/components/instrument-card";
+import type { ComparisonFilterSummary } from "@/lib/queries";
 import type { CellNote, Instrument, IssueTag, Jurisdiction } from "@/types";
 
 interface ComparisonMatrixProps {
@@ -26,6 +27,13 @@ interface ComparisonMatrixProps {
   cellNotes: CellNote[];
   /** Resolved on the server from the session. Purely a display concern. */
   canEdit?: boolean;
+  /**
+   * Per-jurisdiction `{ total, shown }` counts. Present only when non-default
+   * filters are active; absent keeps the original empty-state behaviour.
+   */
+  filterSummary?: ComparisonFilterSummary[];
+  /** Same view with filters reset (keeps `j`). */
+  resetHref?: string;
 }
 
 function cellKey(jurisdictionId: string, issueTagId: string) {
@@ -38,6 +46,8 @@ export function ComparisonMatrix({
   instruments,
   cellNotes,
   canEdit = false,
+  filterSummary,
+  resetHref = "/",
 }: ComparisonMatrixProps) {
   const router = useRouter();
   const [notes, setNotes] = useState(cellNotes);
@@ -95,6 +105,15 @@ export function ComparisonMatrix({
       };
     },
     [instruments]
+  );
+
+  const summaryByJurisdiction = useMemo(
+    () => new Map((filterSummary ?? []).map((row) => [row.jurisdictionId, row])),
+    [filterSummary]
+  );
+  const untaggedHiddenTotal = (filterSummary ?? []).reduce(
+    (sum, row) => sum + row.untaggedHidden,
+    0
   );
 
   function handleSaved(note: CellNote) {
@@ -192,6 +211,8 @@ export function ComparisonMatrix({
                         onEdit={setEditing}
                         jurisdictionHasRelevantInstruments={hasRelevantInJurisdiction}
                         jurisdictionHasUntaggedRelevant={hasUntaggedInJurisdiction}
+                        filterCounts={summaryByJurisdiction.get(jurisdiction.id)}
+                        resetHref={resetHref}
                       />
                     </TableCell>
                   );
@@ -234,6 +255,38 @@ export function ComparisonMatrix({
                           No untagged relevant bills
                         </span>
                       )}
+                    </TableCell>
+                  );
+                })}
+              </TableRow>
+            )}
+            {!hasUntagged && untaggedHiddenTotal > 0 && (
+              <TableRow id="issue-untagged" className="bg-muted/20">
+                <th
+                  scope="row"
+                  className="p-2 text-left align-top font-medium sticky left-0 bg-background"
+                >
+                  <div className="font-semibold text-amber-700 dark:text-amber-300">
+                    Untagged
+                  </div>
+                  <div className="text-xs font-normal text-muted-foreground mt-1">
+                    Untagged instruments are hidden while an issue filter is
+                    active
+                  </div>
+                </th>
+                {jurisdictions.map((jurisdiction) => {
+                  const hidden =
+                    summaryByJurisdiction.get(jurisdiction.id)?.untaggedHidden ?? 0;
+                  return (
+                    <TableCell
+                      key={`${jurisdiction.id}-untagged-hidden`}
+                      className="align-top"
+                    >
+                      <span className="text-xs text-muted-foreground italic">
+                        {hidden > 0
+                          ? `${hidden} untagged instrument${hidden === 1 ? "" : "s"} hidden by issue filter`
+                          : "No untagged instruments hidden"}
+                      </span>
                     </TableCell>
                   );
                 })}

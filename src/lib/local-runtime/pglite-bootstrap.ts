@@ -1,6 +1,10 @@
 import * as fs from "node:fs";
+import { createRequire } from "node:module";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
+import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
+import { unaccent } from "@electric-sql/pglite/contrib/unaccent";
 import { PrismaPGlite } from "pglite-prisma-adapter";
 import { Prisma, PrismaClient } from "@prisma/client";
 import demoCorpusJson from "../../../prisma/fixtures/demo-corpus.json";
@@ -23,6 +27,96 @@ export interface BootstrapOptions {
   readonly migrationsDir?: string;
   readonly sessionToken?: string;
   readonly seedOnFirstRun?: boolean;
+}
+
+/**
+ * Contrib extensions bundled into every local PGlite instance so checked-in
+ * migrations can `CREATE EXTENSION IF NOT EXISTS pg_trgm/unaccent` (trigram
+ * bill-number matching, accent-insensitive full-text search) on desktop and
+ * in-memory runtimes. PGlite only loads extensions registered here.
+ */
+export const LOCAL_PGLITE_EXTENSIONS = { pg_trgm, unaccent } as const;
+
+export const LOCAL_PGLITE_CONTRIB_BUNDLES = ["pg_trgm", "unaccent"] as const;
+
+/**
+ * Resolve PGlite's `dist/` directory (parent of the resolved entry point).
+ * Resolution starts from `process.cwd()` — the repository root in dev/Vitest,
+ * and the staged `local-bundle/` dir in packaged desktop builds, where
+ * `local-server-entry.cjs` chdirs to the app dir before touching PGlite —
+ * so this still works when Next externalizes the package in standalone
+ * output. The `require` condition resolves `dist/index.cjs`, so its parent
+ * directory is exactly where the contrib tarballs and WASM assets live.
+ */
+function resolvePgliteDistDir(): string {
+  let pgliteEntry: string;
+  try {
+    const requireFromApp = createRequire(
+      pathToFileURL(path.join(process.cwd(), "package.json")).href
+    );
+    pgliteEntry = requireFromApp.resolve("@electric-sql/pglite");
+  } catch {
+    throw new Error(
+      `Cannot resolve @electric-sql/pglite from ${process.cwd()}. The local ` +
+        `runtime requires the working directory to be an app root: the ` +
+        `repository root for dev/Vitest, or the staged local-bundle dir for ` +
+        `packaged desktop builds (scripts/stage-local-bundle.ts copies the ` +
+        `full package into local-bundle/node_modules).`
+    );
+  }
+  return path.dirname(pgliteEntry);
+}
+
+/**
+ * Resolve `dist/<name>.tar.gz` the same way PGlite's contrib loaders do
+ * (`new URL("../<name>.tar.gz", import.meta.url)` from `dist/contrib/`).
+ */
+export function resolvePgliteContribBundlePath(
+  name: (typeof LOCAL_PGLITE_CONTRIB_BUNDLES)[number]
+): string {
+  return path.join(resolvePgliteDistDir(), `${name}.tar.gz`);
+}
+
+/** Core runtime assets PGlite itself loads; never traced by Next. */
+const LOCAL_PGLITE_CORE_ASSETS = [
+  "index.cjs",
+  "index.js",
+  "pglite.wasm",
+  "initdb.wasm",
+  "pglite.data",
+] as const;
+
+/**
+ * Fail fast when PGlite runtime assets are missing. Next standalone traces
+ * only the JS entry points of serverExternalPackages, so a partial
+ * `node_modules/@electric-sql/pglite` (JS without the WASM/data files or the
+ * contrib `.tar.gz` bundles) would otherwise break PGlite startup or
+ * `CREATE EXTENSION` in the packaged desktop app.
+ */
+export function assertLocalPgliteExtensionAssets(): void {
+  const distDir = resolvePgliteDistDir();
+  const required: string[] = [...LOCAL_PGLITE_CORE_ASSETS];
+  for (const name of LOCAL_PGLITE_CONTRIB_BUNDLES) {
+    required.push(
+      `${name}.tar.gz`,
+      path.join("contrib", `${name}.js`),
+      path.join("contrib", `${name}.cjs`)
+    );
+  }
+  const missing = required.filter(
+    (rel) => !fs.existsSync(path.join(distDir, rel))
+  );
+  if (missing.length > 0) {
+    throw new Error(
+      `PGlite install at ${path.dirname(distDir)} is missing runtime assets: ` +
+        `${missing.join(", ")}. Dev and Vitest need a complete ` +
+        `node_modules/@electric-sql/pglite (extension tarballs in dist/, ` +
+        `contrib loaders in dist/contrib/). Packaged desktop bundles copy the ` +
+        `full package via scripts/stage-local-bundle.ts, which verifies every ` +
+        `required asset under local-bundle/node_modules/@electric-sql/pglite ` +
+        `at staging time.`
+    );
+  }
 }
 
 function resolveDefaultMigrationsDir(): string {
@@ -133,15 +227,17 @@ export async function ensureLocalSession(
 export async function bootstrapLocalPGlite(
   options: BootstrapOptions = {}
 ): Promise<LocalDatabaseHandle> {
+  assertLocalPgliteExtensionAssets();
+
   let pg: PGlite;
   if (options.inMemory) {
-    pg = new PGlite();
+    pg = new PGlite({ extensions: LOCAL_PGLITE_EXTENSIONS });
   } else {
     const baseDir = options.dataDir ?? resolveDataDir();
     ensurePrivateDir(baseDir);
     const pgDataDir = path.join(baseDir, "pgdata");
     ensurePrivateDir(pgDataDir);
-    pg = new PGlite(pgDataDir);
+    pg = new PGlite(pgDataDir, { extensions: LOCAL_PGLITE_EXTENSIONS });
   }
 
   await applyCheckedInMigrations(pg, options.migrationsDir);

@@ -4,8 +4,11 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PublicDataFreshness } from "@/components/public-data-freshness";
+import { ActiveFilterBar } from "@/components/dashboard";
+import { publicCellHref } from "@/lib/public-cell";
 import type { PublicFreshness } from "@/lib/queries";
-import type { HeatmapSummary } from "@/types";
+import type { ViewState } from "@/lib/view-state";
+import type { HeatmapSummary, IssueTag } from "@/types";
 
 /**
  * Grid positions for a tile-based US map.
@@ -100,24 +103,38 @@ interface StateTileProps {
   summary: HeatmapSummary;
   maxCount: number;
   onHover: (summary: HeatmapSummary | null) => void;
+  viewState?: ViewState;
 }
 
-function StateTile({ summary, maxCount, onHover }: StateTileProps) {
+/** Instruments that exist but are hidden by the active filters (0 if none). */
+function hiddenByFilters(summary: HeatmapSummary): number {
+  return summary.unfilteredCount !== undefined &&
+    summary.relevantCount === 0 &&
+    summary.unfilteredCount > 0
+    ? summary.unfilteredCount
+    : 0;
+}
+
+/** Diagonal hatch so "hidden by filters" is not carried by colour alone. */
+const HIDDEN_HATCH =
+  "repeating-linear-gradient(45deg, transparent 0 4px, hsl(var(--foreground) / 0.18) 4px 5px)";
+
+function StateTile({ summary, maxCount, onHover, viewState }: StateTileProps) {
   const pos = STATE_GRID_POSITIONS[summary.jurisdiction.code];
   if (!pos) return null;
 
   const bg = heatColor(summary.relevantCount, maxCount);
   const fg = tileTextColor(summary.relevantCount, maxCount);
   const isFederal = summary.jurisdiction.level === "FEDERAL";
-  const compareUrl =
-    summary.jurisdiction.code === "US"
-      ? "/?j=US,CA"
-      : `/?j=US,${summary.jurisdiction.code}`;
+  // Keeps every active non-`j` filter; identical to `/?j=US,XX` by default.
+  const compareUrl = publicCellHref(summary.jurisdiction.code, null, viewState);
+  const hidden = hiddenByFilters(summary);
+  const hiddenText = hidden > 0 ? ` ${hidden} hidden by current filters.` : "";
 
   return (
     <Link
       href={compareUrl}
-      aria-label={`${summary.jurisdiction.name} (${summary.jurisdiction.code}): ${summary.relevantCount} relevant instrument${summary.relevantCount === 1 ? "" : "s"}. Compare with federal policy.`}
+      aria-label={`${summary.jurisdiction.name} (${summary.jurisdiction.code}): ${summary.relevantCount} relevant instrument${summary.relevantCount === 1 ? "" : "s"}.${hiddenText} Compare with federal policy.`}
       className="group block rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       style={{
         gridRow: pos.row + 1,
@@ -137,7 +154,11 @@ function StateTile({ summary, maxCount, onHover }: StateTileProps) {
           group-focus-visible:scale-105 group-focus-visible:shadow-lg
           ${isFederal ? "ring-2 ring-primary/60" : ""}
         `}
-        style={{ backgroundColor: bg, color: fg }}
+        style={
+          hidden > 0
+            ? { backgroundColor: bg, color: fg, backgroundImage: HIDDEN_HATCH }
+            : { backgroundColor: bg, color: fg }
+        }
       >
         <span className="text-xs font-bold leading-none">
           {summary.jurisdiction.code}
@@ -145,6 +166,11 @@ function StateTile({ summary, maxCount, onHover }: StateTileProps) {
         {summary.relevantCount > 0 && (
           <span className="text-[10px] font-medium leading-none mt-0.5">
             {summary.relevantCount}
+          </span>
+        )}
+        {hidden > 0 && (
+          <span className="text-[10px] font-medium leading-none mt-0.5">
+            0 / {hidden}
           </span>
         )}
       </div>
@@ -157,16 +183,19 @@ interface TooltipPanelProps {
 }
 
 function TooltipPanel({ summary }: TooltipPanelProps) {
+  // Deliberately NOT an aria-live region: it repaints on every mouse move, and
+  // each tile's link already carries the same counts in its aria-label, so a
+  // live region would only add hover noise for screen-reader users.
   if (!summary) {
     return (
-      <div className="text-sm text-muted-foreground italic" aria-live="polite">
+      <div className="text-sm text-muted-foreground italic">
         Hover or focus a state to see details
       </div>
     );
   }
 
   return (
-    <div className="space-y-1" aria-live="polite">
+    <div className="space-y-1">
       <div className="font-semibold text-sm">
         {summary.jurisdiction.name}
         {summary.jurisdiction.level === "FEDERAL" && (
@@ -176,6 +205,12 @@ function TooltipPanel({ summary }: TooltipPanelProps) {
       <dl className="grid grid-cols-2 gap-x-6 gap-y-0.5 text-sm">
         <dt className="text-muted-foreground">Relevant instruments</dt>
         <dd className="font-medium">{summary.relevantCount}</dd>
+        {summary.unfilteredCount !== undefined && (
+          <>
+            <dt className="text-muted-foreground">Before filters</dt>
+            <dd className="font-medium">{summary.unfilteredCount}</dd>
+          </>
+        )}
         <dt className="text-muted-foreground">Pending (proposed)</dt>
         <dd className="font-medium">{summary.pendingCount}</dd>
         <dt className="text-muted-foreground">Issue areas covered</dt>
@@ -200,9 +235,13 @@ function Legend({ maxCount }: LegendProps) {
   );
 
   return (
-    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+    <div
+      className="flex items-center gap-2 text-xs text-muted-foreground"
+      role="img"
+      aria-label={`Color scale from 0 to ${maxCount} relevant instruments. Hatched tiles have instruments hidden by the current filters.`}
+    >
       <span>0</span>
-      <div className="flex h-3 rounded-sm overflow-hidden">
+      <div className="flex h-3 rounded-sm overflow-hidden" aria-hidden="true">
         {labels.slice(0, -1).map((val, i) => (
           <div
             key={i}
@@ -220,9 +259,17 @@ function Legend({ maxCount }: LegendProps) {
 export function StateHeatmap({
   summaries,
   freshness,
+  viewState,
+  dropped = [],
+  issueTags = [],
 }: {
   summaries: HeatmapSummary[];
   freshness: PublicFreshness;
+  /** Parsed URL view. Absent = defaults; compare links match the legacy ones. */
+  viewState?: ViewState;
+  dropped?: string[];
+  /** Tag catalog for chip labels (only needed when `t` is set). */
+  issueTags?: Pick<IssueTag, "slug" | "label">[];
 }) {
   const [hovered, setHovered] = useState<HeatmapSummary | null>(null);
 
@@ -236,6 +283,16 @@ export function StateHeatmap({
     (s) => STATE_GRID_POSITIONS[s.jurisdiction.code] != null
   );
 
+  const filteredTotals = summaries.some((s) => s.unfilteredCount !== undefined)
+    ? summaries.reduce(
+        (acc, s) => ({
+          shown: acc.shown + s.relevantCount,
+          total: acc.total + (s.unfilteredCount ?? 0),
+        }),
+        { shown: 0, total: 0 }
+      )
+    : undefined;
+
   return (
     <main id="main-content" tabIndex={-1} className="container mx-auto py-8 px-4 pb-20">
       <h1 className="text-3xl font-bold mb-2">National Heatmap</h1>
@@ -243,6 +300,18 @@ export function StateHeatmap({
         Title IX legislative activity across all 50 states and the federal
         government. Click any state to compare it with federal policy.
       </p>
+
+      {viewState && (
+        <ActiveFilterBar
+          pathname="/heatmap"
+          viewState={viewState}
+          dropped={dropped}
+          issueTags={issueTags}
+          shown={filteredTotals?.shown}
+          total={filteredTotals?.total}
+          jurisdictionCount={filteredTotals ? summaries.length : undefined}
+        />
+      )}
 
       <div className="grid gap-6 lg:grid-cols-[1fr_280px]">
         <Card>
@@ -263,6 +332,7 @@ export function StateHeatmap({
                   summary={summary}
                   maxCount={maxCount}
                   onHover={setHovered}
+                  viewState={viewState}
                 />
               ))}
             </div>

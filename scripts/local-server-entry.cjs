@@ -209,8 +209,13 @@ async function main() {
   const { PGlite } = await import("@electric-sql/pglite");
   const { PrismaPGlite } = await import("pglite-prisma-adapter");
   const { PrismaClient } = require("@prisma/client");
+  // Keep in sync with LOCAL_PGLITE_EXTENSIONS in
+  // src/lib/local-runtime/pglite-bootstrap.ts: PGlite only allows
+  // CREATE EXTENSION for extensions registered at construction time.
+  const { pg_trgm } = require("@electric-sql/pglite/contrib/pg_trgm");
+  const { unaccent } = require("@electric-sql/pglite/contrib/unaccent");
 
-  const pg = new PGlite(pgDataDir);
+  const pg = new PGlite(pgDataDir, { extensions: { pg_trgm, unaccent } });
   await applyMigrations(pg, path.join(appDir, "prisma", "migrations"));
   const adapter = new PrismaPGlite(pg);
   const prisma = new PrismaClient({ adapter });

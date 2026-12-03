@@ -5,6 +5,36 @@ import {
   JURISDICTIONS_CATALOG,
 } from "../src/lib/seed-catalog";
 
+/**
+ * PGlite runtime assets Next's standalone output never traces. The server
+ * only `require`s the JS entry points of serverExternalPackages, so
+ * `.next/standalone/node_modules/@electric-sql/pglite` can exist while
+ * missing the WASM/data files and the contrib `.tar.gz` bundles that
+ * PGlite itself and `CREATE EXTENSION pg_trgm`/`unaccent` need at runtime.
+ * The package directory existing is therefore not proof the bundle works;
+ * every asset below must be present in the staged copy.
+ */
+const PGLITE_REQUIRED_ASSETS = [
+  "dist/index.cjs",
+  "dist/index.js",
+  "dist/contrib/pg_trgm.js",
+  "dist/contrib/pg_trgm.cjs",
+  "dist/contrib/unaccent.js",
+  "dist/contrib/unaccent.cjs",
+  "dist/pg_trgm.tar.gz",
+  "dist/unaccent.tar.gz",
+  "dist/pglite.wasm",
+  "dist/initdb.wasm",
+  "dist/pglite.data",
+] as const;
+
+function missingFiles(
+  pkgDir: string,
+  relativePaths: readonly string[]
+): string[] {
+  return relativePaths.filter((rel) => !fs.existsSync(path.join(pkgDir, rel)));
+}
+
 function copyDirRecursive(src: string, dest: string): void {
   if (!fs.existsSync(src)) return;
   fs.mkdirSync(dest, { recursive: true });
@@ -53,7 +83,12 @@ function stageLocalBundle(): void {
     path.join(outDir, "prisma", "fixtures")
   );
 
-  // Ensure @electric-sql/pglite and pglite-prisma-adapter are present in standalone node_modules
+  // Ensure @electric-sql/pglite and pglite-prisma-adapter are present in
+  // standalone node_modules. For pglite, a copy inside `.next/standalone` may
+  // be PARTIAL (traced JS without the tar.gz/WASM/contrib assets), so mere
+  // directory presence must not skip the copy: re-copy the full package
+  // whenever any required asset is missing, then fail staging if anything
+  // is still absent.
   for (const pkg of [
     "@electric-sql/pglite",
     "pglite-prisma-adapter",
@@ -63,7 +98,27 @@ function stageLocalBundle(): void {
   ]) {
     const srcPkg = path.join(root, "node_modules", pkg);
     const destPkg = path.join(outDir, "node_modules", pkg);
-    if (fs.existsSync(srcPkg) && !fs.existsSync(destPkg)) {
+    if (pkg === "@electric-sql/pglite") {
+      if (!fs.existsSync(srcPkg)) {
+        throw new Error(
+          `Missing ${srcPkg} — install dependencies before staging the local bundle.`
+        );
+      }
+      const incomplete =
+        !fs.existsSync(destPkg) ||
+        missingFiles(destPkg, PGLITE_REQUIRED_ASSETS).length > 0;
+      if (incomplete) {
+        // copyDirRecursive merges, overwriting the partial traced copy.
+        copyDirRecursive(srcPkg, destPkg);
+      }
+      const stillMissing = missingFiles(destPkg, PGLITE_REQUIRED_ASSETS);
+      if (stillMissing.length > 0) {
+        throw new Error(
+          `Staged @electric-sql/pglite is missing required runtime assets ` +
+            `(${stillMissing.join(", ")}) under ${destPkg}.`
+        );
+      }
+    } else if (fs.existsSync(srcPkg) && !fs.existsSync(destPkg)) {
       copyDirRecursive(srcPkg, destPkg);
     }
   }
