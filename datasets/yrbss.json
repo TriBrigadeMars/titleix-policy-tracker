@@ -1,0 +1,50 @@
+{
+  "slug": "yrbss",
+  "name": "Youth Risk Behavior Surveillance System (high school)",
+  "sourceAgency": "CDC Division of Adolescent and School Health",
+  "sourceUrl": "https://data.cdc.gov/resource/q6p7-56au.json",
+  "license": "Public domain (U.S. federal government work); cite CDC YRBSS",
+  "redistributable": true,
+  "description": "State and large-district prevalence of dating violence and forced sex among high school students from the YRBSS Socrata dataset.",
+  "defaultScale": "STATE",
+  "pillars": ["title_ix"],
+  "metrics": [
+    {
+      "code": "sexual_dating_violence",
+      "label": "Experienced sexual dating violence",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": true,
+      "interpretation": "Weighted survey estimate among students who dated. Compare jurisdictions only when 95% confidence intervals do not overlap.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": "sexual dating violence"
+    },
+    {
+      "code": "physical_dating_violence",
+      "label": "Experienced physical dating violence",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": true,
+      "interpretation": "Weighted survey estimate among students who dated. Compare jurisdictions only when 95% confidence intervals do not overlap.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "physical dating violence"
+    },
+    {
+      "code": "forced_sex",
+      "label": "Were ever physically forced to have sexual intercourse",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": true,
+      "interpretation": "Weighted survey estimate. Compare jurisdictions only when 95% confidence intervals do not overlap.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "physically forced to have sexual intercourse"
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "Rows come from the Socrata API; each metric's sourceColumn is a case-insensitive phrase matched against the question text. Large-district rows are mapped from YRBS site codes to NCES LEAIDs through a curated crosswalk; unmapped districts are dropped. Verify the Socrata field names and question wording against the live resource metadata before scheduling runs.",
+  "release": { "label": "latest", "vintage": "latest", "releasedAt": null }
+}

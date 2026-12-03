@@ -21,6 +21,7 @@ vi.mock("@/lib/ingest", () => ({
 import { filterCandidates } from "./candidate-filter";
 import {
   classifyIngestError,
+  getLastSuccessfulRun,
   getLastSuccessfulRunAt,
   runIngest,
 } from "./pipeline";
@@ -48,7 +49,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   create.mockResolvedValue({ id: "run-1" });
   update.mockResolvedValue({ id: "run-1" });
-  upsertInstruments.mockResolvedValue({ total: 1, upserted: 1, skipped: 0 });
+  upsertInstruments.mockResolvedValue({
+    total: 1,
+    upserted: 1,
+    skipped: 0,
+    pillarCounts: { title_ix: 1 },
+  });
 });
 
 describe("classifyIngestError", () => {
@@ -77,7 +83,7 @@ describe("runIngest", () => {
       filterCandidates([keptRow, droppedRow])
     );
 
-    expect(upsertInstruments).toHaveBeenCalledWith([keptRow]);
+    expect(upsertInstruments).toHaveBeenCalledWith([keptRow], {});
     expect(update).toHaveBeenCalledWith({
       where: { id: "run-1" },
       data: expect.objectContaining({
@@ -102,7 +108,7 @@ describe("runIngest", () => {
       scanned: 400,
     }));
 
-    expect(upsertInstruments).toHaveBeenCalledWith([keptRow]);
+    expect(upsertInstruments).toHaveBeenCalledWith([keptRow], {});
     expect(update).toHaveBeenCalledWith({
       where: { id: "run-1" },
       data: expect.objectContaining({ status: "SUCCESS", dropped: 399 }),
@@ -164,5 +170,76 @@ describe("getLastSuccessfulRunAt", () => {
   it("returns null when the source has never succeeded", async () => {
     findFirst.mockResolvedValue(null);
     await expect(getLastSuccessfulRunAt("congress.gov:119")).resolves.toBeNull();
+  });
+});
+
+describe("runIngest run metadata", () => {
+  it("persists stopReason, cursorAt and pillarCounts on SUCCESS", async () => {
+    upsertInstruments.mockResolvedValue({
+      total: 1,
+      upserted: 1,
+      skipped: 0,
+      pillarCounts: { title_ix: 1, title_vii: 1 },
+    });
+    const result = await runIngest("congress.gov:119", async () => ({
+      kept: [keptRow],
+      scanned: 250,
+      stopReason: "cap_reached",
+      cursorAt: '{"v":1}',
+    }));
+
+    expect(update).toHaveBeenCalledWith({
+      where: { id: "run-1" },
+      data: expect.objectContaining({
+        status: "SUCCESS",
+        stopReason: "cap_reached",
+        cursorAt: '{"v":1}',
+        pillarCounts: { title_ix: 1, title_vii: 1 },
+      }),
+    });
+    expect(result).toMatchObject({
+      stopReason: "cap_reached",
+      cursorAt: '{"v":1}',
+      pillarCounts: { title_ix: 1, title_vii: 1 },
+    });
+  });
+
+  it("stores null stopReason/cursor for a plain CandidateScan", async () => {
+    await runIngest("congress.gov", async () => filterCandidates([keptRow]));
+    expect(update).toHaveBeenCalledWith({
+      where: { id: "run-1" },
+      data: expect.objectContaining({ stopReason: null, cursorAt: null }),
+    });
+  });
+
+  it("forwards precomputed pillar matches to the upsert", async () => {
+    const matches = [[{ pillarId: "title_vii" as const, score: 90, terms: ["title vii"] }]];
+    await runIngest("x", async () => ({ kept: [keptRow], scanned: 1, matches }));
+    expect(upsertInstruments).toHaveBeenCalledWith([keptRow], { matches });
+  });
+
+  it("hands the run id and start time to the fetcher", async () => {
+    const startedAt = new Date("2026-12-01T00:00:00Z");
+    create.mockResolvedValue({ id: "run-9", startedAt });
+    const fetcher = vi.fn(async () => ({ kept: [], scanned: 0 }));
+    await runIngest("x", fetcher);
+    expect(fetcher).toHaveBeenCalledWith({ id: "run-9", startedAt });
+  });
+});
+
+describe("getLastSuccessfulRun", () => {
+  it("returns the newest SUCCESS run with its cursor", async () => {
+    const startedAt = new Date("2026-11-11T12:00:00Z");
+    findFirst.mockResolvedValue({ startedAt, cursorAt: "c", stopReason: "page_budget" });
+    await expect(getLastSuccessfulRun("congress.gov:119")).resolves.toEqual({
+      startedAt,
+      cursorAt: "c",
+      stopReason: "page_budget",
+    });
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { source: "congress.gov:119", status: "SUCCESS", finishedAt: { not: null } },
+      orderBy: { finishedAt: "desc" },
+      select: { startedAt: true, cursorAt: true, stopReason: true },
+    });
   });
 });

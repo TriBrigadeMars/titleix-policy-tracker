@@ -10,6 +10,9 @@ const {
   getInstrumentsForComparison,
   getCellNotesForComparison,
   getComparisonFilterSummary,
+  getFeatureConfig,
+  getFilterIssueTags,
+  resolveSavedViewQuery,
 } = vi.hoisted(() => ({
   auth: vi.fn(),
   getJurisdictions: vi.fn(),
@@ -20,10 +23,34 @@ const {
   getInstrumentsForComparison: vi.fn(async () => []),
   getCellNotesForComparison: vi.fn(async () => []),
   getComparisonFilterSummary: vi.fn(async () => []),
+  getFeatureConfig: vi.fn(),
+  getFilterIssueTags: vi.fn(),
+  resolveSavedViewQuery: vi.fn(),
 }));
 
+const DEFAULT_FEATURE_CONFIG = {
+  enabledPillars: ["title_ix"],
+  enabledPillarTokens: ["ix"],
+  stanceEnabled: false,
+  geoEnabled: true,
+  libraryEnabled: false,
+  customImportsEnabled: false,
+  networkLayersEnabled: true,
+  nibrsCoverageFloor: 0.8,
+};
+
+vi.mock("@/lib/feature-config", () => ({ getFeatureConfig }));
+// The heatmap's optional spatial overlays (owned by the geo track) must not
+// boot a real database here.
+vi.mock("@/lib/geo/queries", () => ({
+  listGeoMetricOptions: vi.fn(async () => []),
+  getStateSummary: vi.fn(async () => null),
+}));
+vi.mock("@/lib/filter-tags", () => ({ getFilterIssueTags }));
+vi.mock("@/lib/saved-views.server", () => ({ resolveSavedViewQuery }));
+
 vi.mock("@/lib/auth", () => ({ auth }));
-vi.mock("@/lib/queries", () => ({
+vi.mock("@/lib/queries", async () => ({
   getJurisdictions,
   getHeatmapSummaries,
   getIssueTags,
@@ -32,6 +59,9 @@ vi.mock("@/lib/queries", () => ({
   getInstrumentsForComparison,
   getCellNotesForComparison,
   getComparisonFilterSummary,
+  // The real queries.ts wrapper also adds `pillarIds`; the base mapping is
+  // enough to check what the page passes through.
+  viewStateToFilter: (await import("@/lib/view-state")).viewStateToFilter,
 }));
 
 import type { ReactElement, ReactNode } from "react";
@@ -106,9 +136,29 @@ function canEditProp(tree: ReactNode): unknown {
   return (dashboard.props as { canEdit?: unknown }).canEdit;
 }
 
+const FILTER_TAGS = [
+  { id: "tag-cov", slug: "coverage", label: "Coverage", pillarId: "title_ix", parentSlug: null },
+  { id: "tag-ath", slug: "athletics", label: "Athletics", pillarId: "title_ix", parentSlug: null },
+  { id: "tag-har", slug: "harassment", label: "Harassment", pillarId: "title_ix", parentSlug: null },
+  {
+    id: "tag-dv",
+    slug: "dating-dv-stalking",
+    label: "Dating violence",
+    pillarId: "title_ix",
+    parentSlug: "harassment",
+  },
+];
+const MATRIX_TAGS_WITH_HARASSMENT = [
+  ...TAGS,
+  { id: "tag-har", slug: "harassment", label: "Harassment", sortOrder: 4, description: null },
+];
+
 describe("public comparison matrix page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    getFeatureConfig.mockResolvedValue(DEFAULT_FEATURE_CONFIG);
+    getFilterIssueTags.mockResolvedValue([]);
+    resolveSavedViewQuery.mockResolvedValue(null);
     getJurisdictions.mockResolvedValue([]);
     getIssueTags.mockResolvedValue([]);
     getDefaultComparisonCodes.mockResolvedValue([]);
@@ -233,6 +283,154 @@ describe("public comparison matrix page", () => {
     expect((props.viewState as { p: string[] }).p).toEqual(["ix"]);
     expect(props.dropped).toEqual(["p=vi", "p=vii", "p=ada"]);
     expect(props.filterSummary).toBeUndefined();
+  });
+
+  it("passes feature flags and role to the filter UI", async () => {
+    auth.mockResolvedValue(EDITOR_SESSION);
+    getFeatureConfig.mockResolvedValue({
+      ...DEFAULT_FEATURE_CONFIG,
+      enabledPillars: ["title_ix", "ada_504"],
+      enabledPillarTokens: ["ix", "ada"],
+      stanceEnabled: true,
+    });
+
+    const tree = await Home({ searchParams: Promise.resolve({}) });
+
+    expect(getFilterIssueTags).toHaveBeenCalledWith(["title_ix", "ada_504"]);
+    expect(dashboardProps(tree).filterOptions).toEqual({
+      enabledPillars: ["ix", "ada"],
+      stanceEnabled: true,
+      canSeeAllReviewStates: true,
+      viewerRole: "EDITOR",
+    });
+  });
+
+  it("accepts enabled pillars and stance only when the feature config allows them", async () => {
+    auth.mockResolvedValue(null);
+    getJurisdictions.mockResolvedValue(JURISDICTIONS);
+    getFeatureConfig.mockResolvedValue({
+      ...DEFAULT_FEATURE_CONFIG,
+      enabledPillars: ["title_ix", "ada_504"],
+      enabledPillarTokens: ["ix", "ada"],
+    });
+
+    const tree = await Home({
+      searchParams: Promise.resolve({ j: "US,CA", p: "ix,ada,vi", sd: "protective", e: "k12" }),
+    });
+
+    const props = dashboardProps(tree);
+    const state = props.viewState as { p: string[]; sd: string[]; e: string[] };
+    expect(state.p).toEqual(["ix", "ada"]);
+    expect(state.e).toEqual(["k12"]);
+    expect(state.sd).toEqual([]);
+    expect(props.dropped).toEqual(["p=vi", "sd=protective"]);
+    expect(getComparisonFilterSummary).toHaveBeenCalled();
+  });
+
+  it("resolves a sub-tag filter and shows its parent matrix row", async () => {
+    auth.mockResolvedValue(null);
+    getJurisdictions.mockResolvedValue(JURISDICTIONS);
+    getIssueTags.mockResolvedValue(MATRIX_TAGS_WITH_HARASSMENT);
+    getFilterIssueTags.mockResolvedValue(FILTER_TAGS);
+
+    const tree = await Home({
+      searchParams: Promise.resolve({ j: "US,CA", t: "dating-dv-stalking" }),
+    });
+
+    expect(getInstrumentsForComparison).toHaveBeenCalledWith({
+      jurisdictionIds: ["j-us", "j-ca"],
+      filter: expect.objectContaining({ tagIds: ["tag-dv"] }),
+    });
+    const props = dashboardProps(tree);
+    expect(props.dropped).toEqual([]);
+    expect((props.issueTags as { slug: string }[]).map((t) => t.slug)).toEqual(["harassment"]);
+    expect(props.filterTags).toEqual(FILTER_TAGS);
+  });
+
+  it("expands ?v=<id> into the saved view, letting explicit params win", async () => {
+    auth.mockResolvedValue(READER_SESSION);
+    getJurisdictions.mockResolvedValue(JURISDICTIONS);
+    getIssueTags.mockResolvedValue(TAGS);
+    resolveSavedViewQuery.mockResolvedValue("j=TX,CA&st=passed,effective&t=athletics");
+
+    const tree = await Home({
+      searchParams: Promise.resolve({ v: "view-1", j: "US,CA" }),
+    });
+
+    expect(resolveSavedViewQuery).toHaveBeenCalledWith("view-1", {
+      id: "reader-1",
+      role: "READER",
+    });
+    const props = dashboardProps(tree);
+    const state = props.viewState as { j: string[]; st: string[]; t: string[] };
+    expect(props.selectedCodes).toEqual(["US", "CA"]);
+    expect(state.st).toEqual(["passed", "effective"]);
+    expect(state.t).toEqual(["athletics"]);
+    expect(props.dropped).toEqual([]);
+    // The menu needs the id so deleting the currently-open view can inline
+    // its filters instead of leaving a dead `?v=` in the URL.
+    expect(props.currentViewId).toBe("view-1");
+  });
+
+  it("reports an unknown or private ?v= and keeps the rest of the URL", async () => {
+    auth.mockResolvedValue(null);
+    getJurisdictions.mockResolvedValue(JURISDICTIONS);
+    resolveSavedViewQuery.mockResolvedValue(null);
+
+    const tree = await Home({
+      searchParams: Promise.resolve({ v: "nope", j: "US,TX", st: "proposed" }),
+    });
+
+    expect(resolveSavedViewQuery).toHaveBeenCalledWith("nope", null);
+    const props = dashboardProps(tree);
+    expect(props.dropped).toEqual(["v=nope"]);
+    expect(props.currentViewId).toBeNull();
+    expect(props.selectedCodes).toEqual(["US", "TX"]);
+    expect((props.viewState as { st: string[] }).st).toEqual(["proposed"]);
+  });
+
+  it("degrades when the saved-view lookup throws", async () => {
+    auth.mockResolvedValue(null);
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    resolveSavedViewQuery.mockRejectedValue(new Error("db down"));
+
+    const tree = await Home({ searchParams: Promise.resolve({ v: "x" }) });
+
+    expect(dashboardProps(tree).dropped).toEqual(["v=x"]);
+    expect(dashboardProps(tree).currentViewId).toBeNull();
+    spy.mockRestore();
+  });
+
+  it("clamps rv=all from a saved view for anonymous and READER viewers", async () => {
+    auth.mockResolvedValue(READER_SESSION);
+    getJurisdictions.mockResolvedValue(JURISDICTIONS);
+    resolveSavedViewQuery.mockResolvedValue("st=passed&rv=all");
+
+    const tree = await Home({
+      searchParams: Promise.resolve({ v: "view-rv" }),
+    });
+
+    const props = dashboardProps(tree);
+    expect((props.viewState as { rv: string; st: string[] }).rv).toBe("verified");
+    expect((props.viewState as { st: string[] }).st).toEqual(["passed"]);
+    expect(props.dropped).toEqual(["rv=all"]);
+  });
+
+  it("drops sd from a saved view when stance is disabled", async () => {
+    auth.mockResolvedValue(null);
+    getJurisdictions.mockResolvedValue(JURISDICTIONS);
+    resolveSavedViewQuery.mockResolvedValue("sd=protective&e=k12&st=passed");
+
+    const tree = await Home({
+      searchParams: Promise.resolve({ v: "view-sd" }),
+    });
+
+    const props = dashboardProps(tree);
+    const state = props.viewState as { sd: string[]; e: string[]; st: string[] };
+    expect(state.sd).toEqual([]);
+    expect(state.e).toEqual(["k12"]);
+    expect(state.st).toEqual(["passed"]);
+    expect(props.dropped).toEqual(["sd=protective"]);
   });
 
   it("lets an editor widen the review state", async () => {

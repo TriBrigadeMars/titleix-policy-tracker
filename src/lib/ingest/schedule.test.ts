@@ -32,6 +32,7 @@ vi.mock("@/lib/ingest/pipeline", () => ({
   runIngest,
   recordSkippedIngest,
   getLastSuccessfulRunAt: vi.fn(),
+  getLastSuccessfulRun: vi.fn(),
   classifyIngestError: (error: unknown) =>
     error instanceof Error && /is not set/.test(error.message)
       ? "MissingApiKey"
@@ -39,6 +40,11 @@ vi.mock("@/lib/ingest/pipeline", () => ({
 }));
 
 import {
+  decodeIngestCursor,
+  decodeLegiScanCursor,
+  encodeIngestCursor,
+  legiScanCursor,
+  planScan,
   CONGRESS_PAGE_SIZE,
   DEFAULT_MAX_PAGES_PER_SOURCE,
   DEFAULT_OPENSTATES_CAP,
@@ -104,6 +110,8 @@ function config(overrides: Partial<ScheduledIngestConfig> = {}): ScheduledIngest
   };
 }
 
+const RUN_STARTED_AT = new Date("2026-12-01T00:00:00Z");
+
 const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
 beforeEach(() => {
@@ -111,14 +119,23 @@ beforeEach(() => {
   sourceConflicts.mockResolvedValue([]);
   masterListFetch.mockResolvedValue({ masterlist: { session: { session_id: 1541, state_id: 5 } } });
   runIngest.mockImplementation(
-    async (_source: string, fetchCandidates: () => Promise<CandidateScan>) => {
-      const { kept, scanned } = await fetchCandidates();
+    async (
+      _source: string,
+      fetchCandidates: (run: { id: string; startedAt: Date }) => Promise<
+        CandidateScan & { stopReason?: string | null; cursorAt?: string | null }
+      >
+    ) => {
+      const scan = await fetchCandidates({ id: "run-1", startedAt: RUN_STARTED_AT });
+      const { kept, scanned } = scan;
       return {
         total: scanned,
         upserted: kept.length,
         skipped: 0,
         dropped: scanned - kept.length,
         runId: "run-1",
+        stopReason: scan.stopReason ?? null,
+        cursorAt: scan.cursorAt ?? null,
+        pillarCounts: {},
       };
     }
   );
@@ -695,4 +712,187 @@ it("does not start LegiScan writes when session state cannot be established", as
   expect(results.at(-1)?.ok).toBe(false);
   expect(runIngest.mock.calls.map(([source]) => source)).not.toContain("legiscan");
   expect(legiscanFetch).not.toHaveBeenCalled();
+});
+
+describe("ingest resume cursors", () => {
+  it("round-trips a cursor and rejects malformed ones", () => {
+    const raw = encodeIngestCursor({
+      windowStart: "2026-11-30T00:00:00.000Z",
+      since: "2026-11-29T00:00:00.000Z",
+      next: { page: 3, skip: 2 },
+    });
+    expect(decodeIngestCursor(raw)).toEqual({
+      v: 1,
+      windowStart: "2026-11-30T00:00:00.000Z",
+      since: "2026-11-29T00:00:00.000Z",
+      next: { page: 3, skip: 2 },
+    });
+    expect(decodeIngestCursor("not json")).toBeNull();
+    expect(decodeIngestCursor(JSON.stringify({ v: 2, windowStart: "x" }))).toBeNull();
+    expect(decodeIngestCursor(null)).toBeNull();
+    expect(
+      decodeIngestCursor(
+        JSON.stringify({ v: 1, windowStart: "2026-11-30T00:00:00Z", next: { page: -1, skip: 0 } })
+      )?.next
+    ).toBeNull();
+  });
+
+  it("plans a fresh scan from the legacy start time when no cursor exists", async () => {
+    const started = new Date("2026-11-20T00:00:00Z");
+    const plan = await planScan("congress.gov:119", RUN_STARTED_AT, {
+      lastSuccessfulRunAt: vi.fn(),
+      lastSuccessfulRun: vi.fn(async () => ({ startedAt: started, cursorAt: null })),
+    });
+    expect(plan).toEqual({
+      since: started,
+      startPage: 0,
+      skipCandidates: 0,
+      windowStart: RUN_STARTED_AT,
+    });
+  });
+
+  it("resumes an incomplete window at the stored page with the same since", async () => {
+    const cursorAt = encodeIngestCursor({
+      windowStart: "2026-11-25T00:00:00.000Z",
+      since: "2026-11-24T00:00:00.000Z",
+      next: { page: 4, skip: 1 },
+    });
+    const plan = await planScan("x", RUN_STARTED_AT, {
+      lastSuccessfulRunAt: vi.fn(),
+      lastSuccessfulRun: vi.fn(async () => ({
+        startedAt: new Date("2026-11-30T00:00:00Z"),
+        cursorAt,
+      })),
+    });
+    expect(plan).toEqual({
+      since: new Date("2026-11-24T00:00:00.000Z"),
+      startPage: 4,
+      skipCandidates: 1,
+      windowStart: new Date("2026-11-25T00:00:00.000Z"),
+    });
+  });
+
+  it("starts the next window at the chain start once a window completes", async () => {
+    const cursorAt = encodeIngestCursor({
+      windowStart: "2026-11-25T00:00:00.000Z",
+      since: "2026-11-24T00:00:00.000Z",
+      next: null,
+    });
+    const plan = await planScan("x", RUN_STARTED_AT, {
+      lastSuccessfulRunAt: vi.fn(),
+      lastSuccessfulRun: vi.fn(async () => ({
+        startedAt: new Date("2026-11-30T00:00:00Z"),
+        cursorAt,
+      })),
+    });
+    expect(plan.since).toEqual(new Date("2026-11-25T00:00:00.000Z"));
+    expect(plan.startPage).toBe(0);
+    expect(plan.windowStart).toEqual(RUN_STARTED_AT);
+  });
+
+  it("records where a capped scan stopped mid-page and resumes past kept rows", async () => {
+    const page = [match("m-0"), match("m-1"), match("m-2"), ...noise("n", 7)];
+    const first = await scanForCandidates({
+      fetchPage: async () => page,
+      pageSize: 10,
+      cap: 2,
+      maxPages: 5,
+    });
+    expect(first.stopReason).toBe("cap_reached");
+    expect(first.resume).toEqual({ page: 0, skip: 2 });
+
+    const fetchPage = vi.fn(async (i: number) => (i === 0 ? page : []));
+    const second = await scanForCandidates({
+      fetchPage,
+      pageSize: 10,
+      cap: 2,
+      maxPages: 5,
+      startPage: 0,
+      skipCandidates: 2,
+    });
+    expect(second.kept.map((r) => r.identifier)).toEqual(["m-2"]);
+    expect(second.stopReason).toBe("exhausted");
+    expect(second.resume).toBeUndefined();
+    expect(fetchPage.mock.calls.map(([i]) => i)).toEqual([0, 1]);
+  });
+
+  it("resumes at the next page after a page-budget stop", async () => {
+    const scan = await scanForCandidates({
+      fetchPage: async () => noise("n", 10),
+      pageSize: 10,
+      cap: 5,
+      maxPages: 2,
+      startPage: 3,
+    });
+    expect(scan.stopReason).toBe("page_budget");
+    expect(scan.resume).toEqual({ page: 5, skip: 0 });
+  });
+
+  it("persists stopReason and a resume cursor through runScheduledIngest", async () => {
+    congressFetch.mockResolvedValue(noise("c", CONGRESS_PAGE_SIZE));
+    const previous = encodeIngestCursor({
+      windowStart: "2026-11-25T00:00:00.000Z",
+      since: "2026-11-24T00:00:00.000Z",
+      next: { page: 2, skip: 0 },
+    });
+    const lastSuccessfulRun = vi.fn(async () => ({
+      startedAt: new Date("2026-11-30T00:00:00Z"),
+      cursorAt: previous,
+    }));
+
+    const [congress] = await runScheduledIngest(
+      config({ openStatesJurisdictions: [], maxPagesPerSource: 2 }),
+      deps({ lastSuccessfulRun })
+    );
+
+    expect(congressFetch).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        offset: 2 * CONGRESS_PAGE_SIZE,
+        fromDateTime: "2026-11-24T00:00:00Z",
+      })
+    );
+    expect(congress.result?.stopReason).toBe("page_budget");
+    expect(decodeIngestCursor(congress.result?.cursorAt)).toEqual({
+      v: 1,
+      windowStart: "2026-11-25T00:00:00.000Z",
+      since: "2026-11-24T00:00:00.000Z",
+      next: { page: 4, skip: 0 },
+    });
+  });
+
+  it("clears the resume point once the window is exhausted", async () => {
+    congressFetch.mockResolvedValue([match("c-1")]);
+    const [congress] = await runScheduledIngest(
+      config({ openStatesJurisdictions: [] }),
+      deps({ lastSuccessfulRun: vi.fn(async () => null) })
+    );
+    expect(congress.result?.stopReason).toBe("exhausted");
+    expect(decodeIngestCursor(congress.result?.cursorAt)).toEqual({
+      v: 1,
+      windowStart: RUN_STARTED_AT.toISOString(),
+      since: null,
+      next: null,
+    });
+  });
+
+  it("walks a capped LegiScan master list across runs", async () => {
+    legiscanFetch.mockResolvedValue([
+      ...noise("ls", 3),
+      ...Array.from({ length: 5 }, (_, i) => match(`m-${i}`)),
+    ]);
+    const first = await fetchLegiScanUntilCap("1541", 2);
+    expect(first.kept.map((r) => r.identifier)).toEqual(["m-0", "m-1"]);
+    expect(first.nextSkip).toBe(2);
+
+    const skip = decodeLegiScanCursor(legiScanCursor(first.nextSkip));
+    const second = await fetchLegiScanUntilCap("1541", 2, undefined, { skipCandidates: skip });
+    expect(second.kept.map((r) => r.identifier)).toEqual(["m-2", "m-3"]);
+
+    const third = await fetchLegiScanUntilCap("1541", 2, undefined, { skipCandidates: 4 });
+    expect(third.kept.map((r) => r.identifier)).toEqual(["m-4"]);
+    expect(third.stopReason).toBe("exhausted");
+    expect(legiScanCursor(third.nextSkip)).toBeNull();
+    expect(decodeLegiScanCursor("garbage")).toBe(0);
+  });
 });

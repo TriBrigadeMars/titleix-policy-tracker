@@ -133,6 +133,15 @@ async function seedFirstRun(prisma, appDir) {
         sourceUrl: row.sourceUrl,
         rawSummary: row.rawSummary,
         lastCheckedAt: checkedAt,
+        pillars: {
+          create: [
+            {
+              pillarId: "title_ix",
+              triageStatus: row.triageStatus,
+              relevanceConfidence: row.relevanceConfidence,
+            },
+          ],
+        },
       },
       update: {},
     });

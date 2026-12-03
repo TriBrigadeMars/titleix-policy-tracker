@@ -8,7 +8,7 @@ export interface Jurisdiction {
   id: string;
   code: string;
   name: string;
-  level: "FEDERAL" | "STATE";
+  level: "FEDERAL" | "STATE" | "COUNTY" | "MUNICIPAL" | "SCHOOL_DISTRICT";
 }
 
 export interface IssueTag {
@@ -19,7 +19,10 @@ export interface IssueTag {
   description: string | null;
 }
 
-/** "BILL" | "STATUTE" | "REGULATION" — derived from `INSTRUMENT_TYPES`. */
+/**
+ * "BILL" | "STATUTE" | "REGULATION" | "GUIDANCE" | "EXECUTIVE_ORDER" |
+ * "LITIGATION" | "ORDINANCE" — derived from `INSTRUMENT_TYPES`.
+ */
 export type InstrumentType = InstrumentTypeValue;
 
 /**

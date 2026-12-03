@@ -1,0 +1,39 @@
+{
+  "slug": "chr-2025",
+  "name": "County Health Rankings & Roadmaps 2025",
+  "sourceAgency": "University of Wisconsin Population Health Institute",
+  "sourceUrl": "https://www.countyhealthrankings.org/",
+  "license": null,
+  "redistributable": false,
+  "description": "County and state health measures with numerators, denominators and confidence intervals from the 2025 analytic data file.",
+  "defaultScale": "COUNTY",
+  "pillars": ["title_ix"],
+  "metrics": [
+    {
+      "code": "premature_death",
+      "label": "Premature death (years of potential life lost before age 75 per 100,000)",
+      "unit": "YPLL per 100,000",
+      "measureType": "MORTALITY",
+      "higherIsWorse": true,
+      "interpretation": "Age-adjusted rate; read with its confidence interval.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": "v001"
+    },
+    {
+      "code": "violent_crime",
+      "label": "Violent crime (reported offenses per 100,000)",
+      "unit": "per 100,000",
+      "measureType": "REPORTED_INCIDENT",
+      "higherIsWorse": null,
+      "interpretation": "Offenses reported to law enforcement. Reporting practices vary; this is not a ranking of danger.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "v043"
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "Redistribution terms are not yet verified, so this dataset is excluded from desktop data packs (redistributable=false). Parsed from the analytic CSV whose second header row holds variable names (vNNN_rawvalue, _numerator, _denominator, _cilow, _cihigh). Verify the vNNN measure codes against the 2025 data dictionary before release.",
+  "release": { "label": "2025", "vintage": "2025", "releasedAt": null }
+}

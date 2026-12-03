@@ -55,12 +55,31 @@ import {
   instrumentViewSql,
   instrumentViewWhere,
   isEmptyViewFilter,
+  matrixIssueTags,
   userListWhere,
 } from "./queries";
 import {
   bootstrapLocalPGlite,
   type LocalDatabaseHandle,
 } from "./local-runtime/pglite-bootstrap";
+
+type Status = "RELEVANT" | "UNREVIEWED" | "NOT_RELEVANT";
+const one = <T,>(values: T[]) => (values.length === 1 ? values[0] : { in: values });
+
+/** Expected pillar scope: Title IX rows, or legacy rows with no pillar state. */
+function ixScope(...statuses: Status[]) {
+  return {
+    OR: [
+      { pillars: { some: { pillarId: "title_ix", triageStatus: one(statuses) } } },
+      { pillars: { none: {} }, triageStatus: one(statuses) },
+    ],
+  };
+}
+
+/** A tag id matches itself or any of its sub-tags. */
+function tagSome(...ids: string[]) {
+  return { some: { OR: [{ issueTagId: one(ids) }, { issueTag: { parentId: one(ids) } }] } };
+}
 
 describe("instrumentComparisonWhere", () => {
   it("always scopes to the named jurisdictions and Title IX-relevant rows", () => {
@@ -71,11 +90,11 @@ describe("instrumentComparisonWhere", () => {
       })
     ).toEqual({
       jurisdictionId: { in: ["j1", "j2"] },
-      triageStatus: "RELEVANT",
+      AND: [ixScope("RELEVANT")],
     });
   });
 
-  it("adds an issue-tag filter when provided", () => {
+  it("adds an issue-tag filter (rolling up sub-tags) when provided", () => {
     expect(
       instrumentComparisonWhere({
         jurisdictionIds: ["j1"],
@@ -83,25 +102,36 @@ describe("instrumentComparisonWhere", () => {
       })
     ).toEqual({
       jurisdictionId: { in: ["j1"] },
-      triageStatus: "RELEVANT",
-      issueTags: { some: { issueTagId: { in: ["t1"] } } },
+      AND: [ixScope("RELEVANT")],
+      issueTags: tagSome("t1"),
+    });
+  });
+
+  it("scopes a non-Title-IX pillar to its InstrumentPillar rows only", () => {
+    expect(
+      instrumentComparisonWhere({
+        jurisdictionIds: ["j1"],
+        issueTagIds: [],
+        pillarIds: ["title_vii"],
+      })
+    ).toEqual({
+      jurisdictionId: { in: ["j1"] },
+      AND: [{ pillars: { some: { pillarId: "title_vii", triageStatus: "RELEVANT" } } }],
     });
   });
 });
 
 describe("relevance invariant", () => {
-  it("derives relevance from triageStatus alone in every reader", () => {
-    // There is no second boolean column that could disagree: comparison reads
-    // and the triage dashboard both key off triageStatus.
+  it("derives relevance from per-pillar triage in every reader", () => {
     expect(
       instrumentComparisonWhere({ jurisdictionIds: ["j1"], issueTagIds: [] })
     ).toEqual({
       jurisdictionId: { in: ["j1"] },
-      triageStatus: "RELEVANT",
+      AND: [ixScope("RELEVANT")],
     });
-    expect(
-      instrumentTriageWhere({ relevance: "relevant" })
-    ).toMatchObject({ triageStatus: "RELEVANT" });
+    expect(instrumentTriageWhere({ relevance: "relevant" })).toEqual({
+      AND: [ixScope("RELEVANT")],
+    });
   });
 });
 
@@ -128,16 +158,25 @@ describe("cellNoteComparisonWhere", () => {
       issueTagId: { in: ["t1"] },
     });
   });
+
+  it("limits notes to the requested pillars' tags", () => {
+    expect(
+      cellNoteComparisonWhere({
+        jurisdictionIds: ["j1"],
+        issueTagIds: [],
+        pillarIds: ["title_ix", "title_vii"],
+      })
+    ).toEqual({
+      jurisdictionId: { in: ["j1"] },
+      issueTag: { pillarId: { in: ["title_ix", "title_vii"] } },
+    });
+  });
 });
 
 describe("instrumentTriageWhere", () => {
   it("builds where filter for unreviewed items", () => {
-    expect(
-      instrumentTriageWhere({
-        relevance: "unreviewed",
-      })
-    ).toEqual({
-      triageStatus: "UNREVIEWED",
+    expect(instrumentTriageWhere({ relevance: "unreviewed" })).toEqual({
+      AND: [ixScope("UNREVIEWED")],
     });
   });
 
@@ -151,39 +190,39 @@ describe("instrumentTriageWhere", () => {
     ).toEqual({
       jurisdictionId: "jur_1",
       status: "PROPOSED",
-      triageStatus: "RELEVANT",
+      AND: [ixScope("RELEVANT")],
     });
   });
 
   it("builds where filter for not_relevant items", () => {
-    expect(
-      instrumentTriageWhere({
-        relevance: "not_relevant",
-      })
-    ).toEqual({
-      triageStatus: "NOT_RELEVANT",
+    expect(instrumentTriageWhere({ relevance: "not_relevant" })).toEqual({
+      AND: [ixScope("NOT_RELEVANT")],
     });
   });
 
-  it("builds where filter for all items", () => {
+  it("builds where filter for all items in the pillar queue", () => {
     expect(
-      instrumentTriageWhere({
-        jurisdictionId: "jur_2",
-        relevance: "all",
-      })
+      instrumentTriageWhere({ jurisdictionId: "jur_2", relevance: "all" })
     ).toEqual({
       jurisdictionId: "jur_2",
+      AND: [ixScope("UNREVIEWED", "RELEVANT", "NOT_RELEVANT")],
     });
   });
 
-  it("selects relevant instruments with no issue tags", () => {
+  it("selects relevant instruments with no issue tags of the pillar", () => {
+    expect(instrumentTriageWhere({ relevance: "relevant_untagged" })).toEqual({
+      AND: [
+        ixScope("RELEVANT"),
+        { issueTags: { none: { issueTag: { pillarId: "title_ix" } } } },
+      ],
+    });
+  });
+
+  it("reads another pillar's queue from InstrumentPillar only", () => {
     expect(
-      instrumentTriageWhere({
-        relevance: "relevant_untagged",
-      })
+      instrumentTriageWhere({ relevance: "unreviewed", pillarId: "title_vii" })
     ).toEqual({
-      triageStatus: "RELEVANT",
-      issueTags: { none: {} },
+      AND: [{ pillars: { some: { pillarId: "title_vii", triageStatus: "UNREVIEWED" } } }],
     });
   });
 });
@@ -237,7 +276,7 @@ describe("instrumentViewWhere", () => {
       })
     ).toEqual({
       jurisdictionId: { in: ["j1"] },
-      triageStatus: "RELEVANT",
+      AND: [ixScope("RELEVANT")],
       status: { in: ["PASSED", "EFFECTIVE"] },
       type: { in: ["STATUTE"] },
       source: { in: ["legiscan"] },
@@ -249,11 +288,11 @@ describe("instrumentViewWhere", () => {
       instrumentViewWhere({ jurisdictionIds: ["j1"], reviewState: "all" })
     ).toEqual({
       jurisdictionId: { in: ["j1"] },
-      triageStatus: { in: ["RELEVANT", "UNREVIEWED"] },
+      AND: [ixScope("RELEVANT", "UNREVIEWED")],
     });
   });
 
-  it("uses one some-in clause for OR tag logic", () => {
+  it("uses one some clause for OR tag logic", () => {
     expect(
       instrumentViewWhere({
         jurisdictionIds: ["j1"],
@@ -262,9 +301,31 @@ describe("instrumentViewWhere", () => {
       })
     ).toEqual({
       jurisdictionId: { in: ["j1"] },
-      triageStatus: "RELEVANT",
-      issueTags: { some: { issueTagId: { in: ["t1", "t2"] } } },
+      AND: [ixScope("RELEVANT")],
+      issueTags: tagSome("t1", "t2"),
     });
+  });
+
+  it("rolls a sub-tag into its parent for matrix cells", () => {
+    const parent = {
+      id: "harassment",
+      slug: "harassment",
+      label: "Harassment",
+      sortOrder: 4,
+      description: null,
+    };
+    const child = {
+      id: "campus-sa-clery",
+      slug: "campus-sa-clery",
+      label: "Campus SA / Clery",
+      sortOrder: 1,
+      description: null,
+      parent,
+    };
+    expect(matrixIssueTags([{ issueTag: child }])).toEqual([
+      { issueTag: { id: "campus-sa-clery", slug: "campus-sa-clery", label: "Campus SA / Clery", sortOrder: 1, description: null } },
+      { issueTag: parent },
+    ]);
   });
 
   it("uses N ANDed some clauses (never every) for AND tag logic", () => {
@@ -275,11 +336,11 @@ describe("instrumentViewWhere", () => {
     });
     expect(where).toEqual({
       jurisdictionId: { in: ["j1"] },
-      triageStatus: "RELEVANT",
       AND: [
-        { issueTags: { some: { issueTagId: "t1" } } },
-        { issueTags: { some: { issueTagId: "t2" } } },
-        { issueTags: { some: { issueTagId: "t3" } } },
+        ixScope("RELEVANT"),
+        { issueTags: tagSome("t1") },
+        { issueTags: tagSome("t2") },
+        { issueTags: tagSome("t3") },
       ],
     });
     expect(JSON.stringify(where)).not.toContain("every");
@@ -296,20 +357,52 @@ describe("instrumentViewWhere", () => {
       })
     ).toEqual({
       jurisdictionId: { in: ["j1"] },
-      triageStatus: "RELEVANT",
       status: { in: ["PASSED"] },
       source: { in: ["legiscan"] },
-      AND: [
-        { issueTags: { some: { issueTagId: "t1" } } },
-        { issueTags: { some: { issueTagId: "t2" } } },
-      ],
+      AND: [ixScope("RELEVANT"), { issueTags: tagSome("t1") }, { issueTags: tagSome("t2") }],
     });
   });
 
   it("omits the jurisdiction clause when no ids are given (heatmap)", () => {
     expect(instrumentViewWhere({ statuses: ["PROPOSED"] })).toEqual({
-      triageStatus: "RELEVANT",
+      AND: [ixScope("RELEVANT")],
       status: { in: ["PROPOSED"] },
+    });
+  });
+
+  it("filters settings with hasSome and stance on the same pillar row", () => {
+    expect(
+      instrumentViewWhere({
+        pillarIds: ["title_vii"],
+        settings: ["employment", "bogus" as never],
+        stances: ["PROTECTIVE"],
+      })
+    ).toEqual({
+      AND: [
+        {
+          pillars: {
+            some: { pillarId: "title_vii", triageStatus: "RELEVANT", stance: { in: ["PROTECTIVE"] } },
+          },
+        },
+      ],
+      settings: { hasSome: ["employment"] },
+    });
+  });
+
+  it("unions several pillars and keeps the legacy fallback for Title IX", () => {
+    expect(instrumentViewWhere({ pillarIds: ["title_ix", "ada_504"] })).toEqual({
+      AND: [
+        {
+          OR: [
+            {
+              pillars: {
+                some: { pillarId: { in: ["title_ix", "ada_504"] }, triageStatus: "RELEVANT" },
+              },
+            },
+            { pillars: { none: {} }, triageStatus: "RELEVANT" },
+          ],
+        },
+      ],
     });
   });
 });
@@ -322,6 +415,10 @@ describe("isEmptyViewFilter", () => {
     ).toBe(true);
     expect(isEmptyViewFilter({ sources: ["fixture"] })).toBe(false);
     expect(isEmptyViewFilter({ reviewState: "all" })).toBe(false);
+    expect(isEmptyViewFilter({ pillarIds: ["title_ix"] })).toBe(true);
+    expect(isEmptyViewFilter({ pillarIds: ["title_vii"] })).toBe(false);
+    expect(isEmptyViewFilter({ settings: ["k12"] })).toBe(false);
+    expect(isEmptyViewFilter({ stances: ["PROTECTIVE"] })).toBe(false);
   });
 });
 
@@ -335,7 +432,7 @@ describe("query functions", () => {
     await getInstrumentsForComparison({ jurisdictionIds: ["j1", "j2"] });
     expect(prismaMock.instrument.findMany.mock.calls[0][0].where).toEqual({
       jurisdictionId: { in: ["j1", "j2"] },
-      triageStatus: "RELEVANT",
+      AND: [ixScope("RELEVANT")],
     });
   });
 
@@ -347,7 +444,7 @@ describe("query functions", () => {
     });
     expect(prismaMock.instrument.findMany.mock.calls[0][0].where).toEqual({
       jurisdictionId: { in: ["j1"] },
-      triageStatus: "RELEVANT",
+      AND: [ixScope("RELEVANT")],
       status: { in: ["ENJOINED"] },
     });
   });
@@ -373,7 +470,7 @@ describe("query functions", () => {
     expect(prismaMock.instrument.groupBy).toHaveBeenCalledTimes(2);
     expect(prismaMock.instrument.groupBy.mock.calls[0][0].where).toEqual({
       jurisdictionId: { in: ["j1", "j2", "j3"] },
-      triageStatus: "RELEVANT",
+      AND: [ixScope("RELEVANT")],
     });
   });
 
@@ -391,9 +488,10 @@ describe("query functions", () => {
       { jurisdictionId: "j1", total: 4, shown: 1, untaggedHidden: 2 },
     ]);
     expect(prismaMock.instrument.groupBy.mock.calls[2][0].where).toEqual({
-      jurisdictionId: { in: ["j1"] },
-      triageStatus: "RELEVANT",
-      issueTags: { none: {} },
+      AND: [
+        { jurisdictionId: { in: ["j1"] }, AND: [ixScope("RELEVANT")] },
+        { issueTags: { none: { issueTag: { pillarId: "title_ix" } } } },
+      ],
     });
   });
 
@@ -441,9 +539,9 @@ describe("query functions", () => {
       cellNoteCount: 0,
       totalIssueTags: 8,
     });
-    expect(prismaMock.instrument.groupBy.mock.calls[0][0].where).toEqual({
-      triageStatus: "RELEVANT",
-    });
+    expect(prismaMock.instrument.groupBy.mock.calls[0][0].where).toEqual(
+      ixScope("RELEVANT")
+    );
   });
 
   it("getHeatmapSummaries with a filter reports filtered and unfiltered counts", async () => {
@@ -469,9 +567,9 @@ describe("query functions", () => {
     });
     expect(prismaMock.issueTag.count).not.toHaveBeenCalled();
     expect(prismaMock.instrument.groupBy.mock.calls[1][0].where).toEqual({
-      triageStatus: "RELEVANT",
+      AND: [ixScope("RELEVANT")],
       status: { in: ["ENJOINED"] },
-      issueTags: { some: { issueTagId: { in: ["t1", "t2"] } } },
+      issueTags: tagSome("t1", "t2"),
     });
   });
 });
@@ -530,9 +628,10 @@ describe("instrumentViewSql", () => {
     const { text, values } = sqlLeaves(
       instrumentViewSql({ tagIds: ["t1", "t2"], tagLogic: "and" })
     );
-    expect(text.match(/EXISTS/g)).toHaveLength(2);
+    // One pillar-scope EXISTS pair (scoped + legacy NOT EXISTS) plus one per tag.
+    expect(text.match(/EXISTS \(SELECT 1 FROM instrument_issue_tags/g)).toHaveLength(2);
     expect(text).toContain(" AND ");
-    expect(values).toEqual(["t1", "t2"]);
+    expect(values).toEqual(["title_ix", "RELEVANT", "RELEVANT", "t1", "t1", "t2", "t2"]);
   });
 
   it("ignores statuses that are not instrument enums", () => {
@@ -541,8 +640,26 @@ describe("instrumentViewSql", () => {
         statuses: ["ENJOINED", "NOT_A_STATUS" as never],
       })
     );
-    expect(values).toEqual(["ENJOINED"]);
+    expect(values).toEqual(["title_ix", "RELEVANT", "RELEVANT", "ENJOINED"]);
     expect(text).not.toContain("NOT_A_STATUS");
+  });
+
+  it("parameterizes settings array bindings and per-pillar stances", () => {
+    const { text, values } = sqlLeaves(
+      instrumentViewSql({
+        settings: ["k12", "postsec", "bogus" as never],
+        stances: ["PROTECTIVE"],
+      })
+    );
+    expect(text).toContain("i.settings && ARRAY[");
+    expect(text).toContain("ip.stance::text IN");
+    // The legacy Title IX fallback carries its own stance binding.
+    expect(text).toContain("i.stance::text IN");
+    expect(values).toEqual(
+      expect.arrayContaining(["k12", "postsec", "PROTECTIVE"])
+    );
+    expect(text).not.toContain("k12");
+    expect(text).not.toContain("PROTECTIVE");
   });
 });
 
@@ -581,6 +698,9 @@ describe("getHeatmapSummaries against in-memory PGlite", () => {
     await db.jurisdiction.create({
       data: { id: "j-tx", code: "TX", name: "Texas", level: "STATE" },
     });
+    // Migrations insert the canonical tag catalog; this suite controls its
+    // own two-tag universe so tag totals stay deterministic.
+    await db.issueTag.deleteMany();
     const coverage = await db.issueTag.create({
       data: {
         id: "tag-cov",

@@ -3,8 +3,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PrismaClient } from "@prisma/client";
 import {
+  ISSUE_SUBTAGS_CATALOG,
   ISSUE_TAGS_CATALOG,
   JURISDICTIONS_CATALOG,
+  POLICY_PILLARS_CATALOG,
   seedCatalog,
   seedDemoCorpus,
   type DemoCorpus,
@@ -21,7 +23,8 @@ function loadDemoCorpus(): DemoCorpus {
 async function main() {
   await seedCatalog(prisma);
   console.log(
-    `Seeded ${JURISDICTIONS_CATALOG.length} jurisdictions, ${ISSUE_TAGS_CATALOG.length} issue tags.`
+    `Seeded ${POLICY_PILLARS_CATALOG.length} pillars, ${JURISDICTIONS_CATALOG.length} jurisdictions, ` +
+      `${ISSUE_TAGS_CATALOG.length} issue tags + ${ISSUE_SUBTAGS_CATALOG.length} sub-tags.`
   );
   if (process.env.SEED_DEMO === "1" || process.env.NODE_ENV !== "production") {
     const result = await seedDemoCorpus(prisma, loadDemoCorpus());

@@ -13,6 +13,10 @@ import {
   resetFilters,
   serializeView,
   viewStateToFilter,
+  KNOWN_SOURCES,
+  pillarTokenForId,
+  sourcesWithoutDemo,
+  statusPresetFor,
   type ViewState,
 } from "./view-state";
 
@@ -33,7 +37,15 @@ describe("vocabulary", () => {
       "VETOED",
       "REPEALED",
     ]);
-    expect(INSTRUMENT_TYPE_VALUES).toEqual(["BILL", "STATUTE", "REGULATION"]);
+    expect(INSTRUMENT_TYPE_VALUES).toEqual([
+      "BILL",
+      "STATUTE",
+      "REGULATION",
+      "GUIDANCE",
+      "EXECUTIVE_ORDER",
+      "LITIGATION",
+      "ORDINANCE",
+    ]);
   });
 });
 
@@ -141,19 +153,39 @@ describe("parseView", () => {
   });
 
   it("parses tl and drops invalid values", () => {
-    expect(parseView(new URLSearchParams("tl=AND")).state.tl).toBe("and");
-    const bad = parseView(new URLSearchParams("tl=xor"));
+    expect(
+      parseView(new URLSearchParams("t=coverage,athletics&tl=AND"), {
+        tagCatalog: CATALOG,
+      }).state.tl
+    ).toBe("and");
+    const bad = parseView(new URLSearchParams("t=coverage,athletics&tl=xor"), {
+      tagCatalog: CATALOG,
+    });
     expect(bad.state.tl).toBe("or");
     expect(bad.dropped).toEqual(["tl=xor"]);
   });
 
+  it("ignores tag logic unless at least two tags are selected", () => {
+    expect(parseView(new URLSearchParams("tl=and")).state.tl).toBe("or");
+    expect(
+      parseView(new URLSearchParams("t=coverage&tl=and"), { tagCatalog: CATALOG }).state.tl
+    ).toBe("or");
+    expect(
+      parseView(new URLSearchParams("t=coverage,athletics&tl=and"), {
+        tagCatalog: CATALOG,
+      }).state.tl
+    ).toBe("and");
+    expect(serializeView(view({ tl: "and", t: ["coverage"] }))).toBe("t=coverage");
+    expect(activeFilterChips(view({ tl: "and" }))).toEqual([]);
+  });
+
   it("drops unknown statuses and types instead of throwing", () => {
     const { state, dropped } = parseView(
-      new URLSearchParams("st=passed,maybe&it=bill,litigation")
+      new URLSearchParams("st=passed,maybe&it=bill,court_order")
     );
     expect(state.st).toEqual(["passed"]);
     expect(state.it).toEqual(["bill"]);
-    expect(dropped).toEqual(["it=litigation", "st=maybe"]);
+    expect(dropped).toEqual(["it=court_order", "st=maybe"]);
   });
 
   it("clamps rv=all to verified for anonymous users and readers", () => {
@@ -239,6 +271,16 @@ describe("serializeView", () => {
   it("falls back to j only when the output would exceed the cap", () => {
     const tags = Array.from({ length: 40 }, (_, i) => `tag-${"x".repeat(55)}-${i}`);
     expect(serializeView(view({ j: ["US", "CA"], t: tags }))).toBe("j=US,CA");
+    expect(
+      serializeView(
+        view({
+          j: ["US", "CA"],
+          t: tags,
+          e: ["k12", "postsec"],
+          sd: ["protective", "restrictive"],
+        })
+      )
+    ).toBe("j=US,CA");
   });
 
   it("falls back to the bare default when j alone would exceed the cap", () => {
@@ -292,6 +334,7 @@ describe("buildViewHref", () => {
 describe("filter helpers", () => {
   it("detects default filters regardless of j", () => {
     expect(isDefaultFilters(view({ j: ["US", "CA"] }))).toBe(true);
+    expect(isDefaultFilters(view({ tl: "and" }))).toBe(true);
     expect(isDefaultFilters(view({ st: ["passed"] }))).toBe(false);
     expect(isDefaultFilters(view({ rv: "all" }))).toBe(false);
   });
@@ -300,7 +343,12 @@ describe("filter helpers", () => {
     expect(countActiveFilters(defaultViewState())).toBe(0);
     expect(
       countActiveFilters(view({ st: ["passed", "effective"], tl: "and" }))
-    ).toBe(3);
+    ).toBe(2);
+    expect(
+      countActiveFilters(
+        view({ t: ["coverage", "athletics"], tl: "and", st: ["passed"] })
+      )
+    ).toBe(4);
   });
 
   it("resetFilters keeps only j", () => {
@@ -344,5 +392,86 @@ describe("filter helpers", () => {
       tagIds: ["tag-ath", "tag-cov"],
       tagLogic: "and",
     });
+  });
+});
+
+describe("setting (e) and stance (sd)", () => {
+  it("parses settings and keeps them in catalog order", () => {
+    const { state, dropped } = parseView(
+      new URLSearchParams("e=employment,k12,daycare")
+    );
+    expect(state.e).toEqual(["k12", "employment"]);
+    expect(dropped).toEqual(["e=daycare"]);
+  });
+
+  it("drops stance unless stanceEnabled", () => {
+    const off = parseView(new URLSearchParams("sd=protective"));
+    expect(off.state.sd).toEqual([]);
+    expect(off.dropped).toEqual(["sd=protective"]);
+
+    const on = parseView(new URLSearchParams("sd=uncoded,protective,meh"), {
+      stanceEnabled: true,
+    });
+    expect(on.state.sd).toEqual(["protective", "uncoded"]);
+    expect(on.dropped).toEqual(["sd=meh"]);
+  });
+
+  it("round-trips e and sd in a fixed key order", () => {
+    const state = view({
+      j: ["US", "CA"],
+      t: ["athletics"],
+      e: ["postsec"],
+      st: ["passed"],
+      sd: ["restrictive"],
+    });
+    const query = serializeView(state, { tagCatalog: CATALOG });
+    expect(query).toBe("j=US,CA&t=athletics&e=postsec&st=passed&sd=restrictive");
+    expect(
+      parseView(new URLSearchParams(query), { tagCatalog: CATALOG, stanceEnabled: true }).state
+    ).toEqual(state);
+  });
+
+  it("counts, chips and resets e / sd", () => {
+    const state = view({ e: ["k12"], sd: ["procedural"] });
+    expect(isDefaultFilters(state)).toBe(false);
+    expect(countActiveFilters(state)).toBe(2);
+    const chips = activeFilterChips(state);
+    expect(chips.map((c) => c.label)).toEqual([
+      "Setting: K-12",
+      "Stance: Procedural",
+    ]);
+    expect(chips[0].patch).toEqual({ e: [] });
+    expect(resetFilters(state)).toEqual(defaultViewState());
+  });
+
+  it("labels expanded instrument types readably", () => {
+    const chips = activeFilterChips(view({ it: ["executive_order"] }));
+    expect(chips[0].label).toBe("Type: Executive order");
+  });
+});
+
+describe("status presets and sources", () => {
+  it("recognizes each quick preset regardless of order", () => {
+    expect(statusPresetFor([])).toBe("all");
+    expect(statusPresetFor(["effective", "passed"])).toBe("law");
+    expect(statusPresetFor(["proposed"])).toBe("pending");
+    expect(statusPresetFor(["enjoined"])).toBe("court");
+    expect(statusPresetFor(["repealed", "failed", "vetoed"])).toBe("dead");
+    expect(statusPresetFor(["passed"])).toBe("custom");
+  });
+
+  it("hides demo data by listing every real source", () => {
+    expect(sourcesWithoutDemo(KNOWN_SOURCES)).toEqual([
+      "congress",
+      "federalregister",
+      "legiscan",
+      "openstates",
+    ]);
+  });
+
+  it("maps canonical pillar ids back to URL tokens", () => {
+    expect(pillarTokenForId("ada_504")).toBe("ada");
+    expect(pillarTokenForId("title_ix")).toBe("ix");
+    expect(pillarTokenForId("nope")).toBeNull();
   });
 });

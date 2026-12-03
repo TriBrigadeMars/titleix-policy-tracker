@@ -1,0 +1,72 @@
+{
+  "slug": "nisvs-2016-17",
+  "name": "NISVS 2016/2017 State Report",
+  "sourceAgency": "CDC National Center for Injury Prevention and Control",
+  "sourceUrl": "https://www.cdc.gov/nisvs/index.html",
+  "license": "Public domain (U.S. federal government work); cite CDC NISVS",
+  "redistributable": true,
+  "description": "State-level lifetime prevalence of sexual violence, stalking and intimate partner violence from the National Intimate Partner and Sexual Violence Survey, 2016/2017 data years.",
+  "defaultScale": "STATE",
+  "pillars": ["title_ix"],
+  "metrics": [
+    {
+      "code": "ipv_sv_pv_stalking_lifetime_women",
+      "label": "Lifetime contact sexual violence, physical violence and/or stalking by an intimate partner (women)",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": true,
+      "interpretation": "Weighted survey estimate with wide 95% confidence intervals. Do not claim a difference between states whose intervals overlap.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": null
+    },
+    {
+      "code": "ipv_sv_pv_stalking_lifetime_men",
+      "label": "Lifetime contact sexual violence, physical violence and/or stalking by an intimate partner (men)",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": true,
+      "interpretation": "Weighted survey estimate with wide 95% confidence intervals. Do not claim a difference between states whose intervals overlap.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": null
+    },
+    {
+      "code": "contact_sv_lifetime_women",
+      "label": "Lifetime contact sexual violence (women)",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": true,
+      "interpretation": "Weighted survey estimate with wide 95% confidence intervals. Do not claim a difference between states whose intervals overlap.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": null
+    },
+    {
+      "code": "contact_sv_lifetime_men",
+      "label": "Lifetime contact sexual violence (men)",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": true,
+      "interpretation": "Weighted survey estimate with wide 95% confidence intervals. Do not claim a difference between states whose intervals overlap.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": null
+    },
+    {
+      "code": "stalking_lifetime_women",
+      "label": "Lifetime stalking (women)",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": true,
+      "interpretation": "Weighted survey estimate with wide 95% confidence intervals. Do not claim a difference between states whose intervals overlap.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": null
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "Curated fixture transcribed by hand from the CDC NISVS 2016/2017 State Report tables (no runtime scraping). '--' cells (estimate too unstable to report) are stored as UNSTABLE with a NULL value. The survey's low response rate and wide confidence intervals must be shown with every value. Verify each transcribed value and the source URL against the published report before release.",
+  "release": { "label": "2016-2017", "vintage": "2016-2017", "releasedAt": null }
+}

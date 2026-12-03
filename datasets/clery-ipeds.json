@@ -1,0 +1,72 @@
+{
+  "slug": "clery-ipeds",
+  "name": "Campus Safety and Security (Clery) with IPEDS locations",
+  "sourceAgency": "U.S. Department of Education (OPE Campus Safety and Security; NCES IPEDS)",
+  "sourceUrl": "https://ope.ed.gov/campussafety/",
+  "license": "Public domain (U.S. federal government work)",
+  "redistributable": true,
+  "description": "On-campus VAWA offenses and sex offenses reported under the Clery Act, joined to IPEDS institutional characteristics for location.",
+  "defaultScale": "CAMPUS",
+  "pillars": ["title_ix"],
+  "metrics": [
+    {
+      "code": "rape",
+      "label": "Reported rape (on campus)",
+      "unit": "reported offenses",
+      "measureType": "REPORTED_INCIDENT",
+      "higherIsWorse": null,
+      "interpretation": "Offenses reported to campus security authorities or police. Higher counts often reflect stronger reporting infrastructure; never rank campuses as more or less dangerous.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": "RAPE"
+    },
+    {
+      "code": "fondling",
+      "label": "Reported fondling (on campus)",
+      "unit": "reported offenses",
+      "measureType": "REPORTED_INCIDENT",
+      "higherIsWorse": null,
+      "interpretation": "Offenses reported to campus security authorities or police. Higher counts often reflect stronger reporting infrastructure; never rank campuses as more or less dangerous.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "FONDL"
+    },
+    {
+      "code": "domestic_violence",
+      "label": "Reported domestic violence (on campus)",
+      "unit": "reported offenses",
+      "measureType": "REPORTED_INCIDENT",
+      "higherIsWorse": null,
+      "interpretation": "Offenses reported to campus security authorities or police. Higher counts often reflect stronger reporting infrastructure; never rank campuses as more or less dangerous.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "DOMEST"
+    },
+    {
+      "code": "dating_violence",
+      "label": "Reported dating violence (on campus)",
+      "unit": "reported offenses",
+      "measureType": "REPORTED_INCIDENT",
+      "higherIsWorse": null,
+      "interpretation": "Offenses reported to campus security authorities or police. Higher counts often reflect stronger reporting infrastructure; never rank campuses as more or less dangerous.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "DATING"
+    },
+    {
+      "code": "stalking",
+      "label": "Reported stalking (on campus)",
+      "unit": "reported offenses",
+      "measureType": "REPORTED_INCIDENT",
+      "higherIsWorse": null,
+      "interpretation": "Offenses reported to campus security authorities or police. Higher counts often reflect stronger reporting infrastructure; never rank campuses as more or less dangerous.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "STALK"
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "Each metric's sourceColumn is a Clery column prefix followed by a two-digit year (e.g. RAPE22). Campus rows (UNITID_P) are summed per IPEDS UNITID and located with IPEDS HD LATITUDE/LONGITUD/COUNTYCD. Verify column names against the downloaded year's data dictionary.",
+  "release": { "label": "latest", "vintage": "latest", "releasedAt": null }
+}

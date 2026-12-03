@@ -21,15 +21,46 @@ export const STATUSES = [
   "vetoed",
   "repealed",
 ] as const;
-export const INSTRUMENT_TYPES = ["bill", "statute", "regulation"] as const;
+export const INSTRUMENT_TYPES = [
+  "bill",
+  "statute",
+  "regulation",
+  "guidance",
+  "executive_order",
+  "litigation",
+  "ordinance",
+] as const;
 export const TAG_LOGICS = ["or", "and"] as const;
 export const REVIEW_STATES = ["verified", "all"] as const;
+/** Target settings (`e`), stored on `Instrument.settings`. */
+export const SETTINGS = ["k12", "postsec", "employment"] as const;
+/** Editor-coded policy stance (`sd`), gated by `stanceEnabled`. */
+export const STANCES = ["protective", "restrictive", "procedural", "uncoded"] as const;
 
 export type Pillar = (typeof PILLARS)[number];
 export type ViewStatus = (typeof STATUSES)[number];
 export type ViewInstrumentType = (typeof INSTRUMENT_TYPES)[number];
 export type TagLogic = (typeof TAG_LOGICS)[number];
 export type ReviewState = (typeof REVIEW_STATES)[number];
+export type ViewSetting = (typeof SETTINGS)[number];
+export type ViewStance = (typeof STANCES)[number];
+export type PolicyStanceValue = Uppercase<ViewStance>;
+
+/** URL pillar token → canonical `PolicyPillar.id`. */
+export const PILLAR_IDS: Record<Pillar, string> = {
+  ix: "title_ix",
+  vi: "title_vi",
+  vii: "title_vii",
+  ada: "ada_504",
+};
+
+/** Canonical `PolicyPillar.id` → URL token, or `null` when unknown. */
+export function pillarTokenForId(id: string): Pillar | null {
+  for (const token of PILLARS) {
+    if (PILLAR_IDS[token] === id) return token;
+  }
+  return null;
+}
 
 /** Upper-case enum spellings used by Prisma and `src/types`. */
 export type InstrumentStatusValue = Uppercase<ViewStatus>;
@@ -86,10 +117,14 @@ export interface ViewState {
   t: string[];
   /** How multiple `t` values combine. Default `"or"`. */
   tl: TagLogic;
+  /** Target settings (`k12`, `postsec`, `employment`). Empty = all. */
+  e: ViewSetting[];
   /** Instrument types. Empty = all. */
   it: ViewInstrumentType[];
   /** Instrument statuses. Empty = all. */
   st: ViewStatus[];
+  /** Policy stance. Empty = all. Dropped unless `stanceEnabled`. */
+  sd: ViewStance[];
   /** Review state. Clamped to `"verified"` unless EDITOR/ADMIN. */
   rv: ReviewState;
   /** Ingest sources (e.g. `congress`, `legiscan`, `fixture`). Empty = all. */
@@ -114,6 +149,11 @@ export interface ParseViewOptions {
    * data. Tests and Phase 1 pass `PILLARS` (all four).
    */
   enabledPillars?: readonly Pillar[];
+  /**
+   * Whether `sd` (policy stance) may be filtered on. Defaults to `false`,
+   * matching `AppFeatureConfig.stanceEnabled`'s default.
+   */
+  stanceEnabled?: boolean;
 }
 
 export const DEFAULT_VIEW_STATE: ViewState = Object.freeze({
@@ -121,8 +161,10 @@ export const DEFAULT_VIEW_STATE: ViewState = Object.freeze({
   p: ["ix"],
   t: [],
   tl: "or",
+  e: [],
   it: [],
   st: [],
+  sd: [],
   rv: "verified",
   src: [],
 }) as ViewState;
@@ -136,8 +178,10 @@ export function defaultViewState(): ViewState {
     p: ["ix"],
     t: [],
     tl: "or",
+    e: [],
     it: [],
     st: [],
+    sd: [],
     rv: "verified",
     src: [],
   };
@@ -266,14 +310,22 @@ export function parseView(
   if (rawLogic !== null) {
     const logic = rawLogic.trim().toLowerCase();
     if ((TAG_LOGICS as readonly string[]).includes(logic)) {
-      state.tl = logic as TagLogic;
+      // `tl` only combines two or more tags; a lone `tl=and` is ignored.
+      state.tl = state.t.length >= 2 ? (logic as TagLogic) : "or";
     } else if (logic) {
       dropped.push(`tl=${rawLogic.trim()}`);
     }
   }
 
+  state.e = parseEnumList("e", readParam(params, "e"), SETTINGS, dropped);
   state.it = parseEnumList("it", readParam(params, "it"), INSTRUMENT_TYPES, dropped);
   state.st = parseEnumList("st", readParam(params, "st"), STATUSES, dropped);
+  state.sd = parseEnumList(
+    "sd",
+    readParam(params, "sd"),
+    opts.stanceEnabled ? STANCES : [],
+    dropped
+  );
 
   const rawReview = readScalar(params, "rv");
   if (rawReview !== null) {
@@ -330,13 +382,21 @@ export function serializeView(state: ViewState, opts: { tagCatalog?: readonly st
   const sortedT = opts.tagCatalog ? sortByCatalog(t, opts.tagCatalog) : t.sort();
   if (sortedT.length > 0) parts.push(`t=${encodeList(sortedT)}`);
 
-  if (state.tl !== DEFAULT_VIEW_STATE.tl) parts.push(`tl=${state.tl}`);
+  if (state.tl !== DEFAULT_VIEW_STATE.tl && sortedT.length >= 2) {
+    parts.push(`tl=${state.tl}`);
+  }
+
+  const e = sortByCatalog([...new Set(state.e ?? [])], SETTINGS);
+  if (e.length > 0) parts.push(`e=${encodeList(e)}`);
 
   const it = sortByCatalog([...new Set(state.it)], INSTRUMENT_TYPES);
   if (it.length > 0) parts.push(`it=${encodeList(it)}`);
 
   const st = sortByCatalog([...new Set(state.st)], STATUSES);
   if (st.length > 0) parts.push(`st=${encodeList(st)}`);
+
+  const sd = sortByCatalog([...new Set(state.sd ?? [])], STANCES);
+  if (sd.length > 0) parts.push(`sd=${encodeList(sd)}`);
 
   if (state.rv !== DEFAULT_VIEW_STATE.rv) parts.push(`rv=${state.rv}`);
 
@@ -369,9 +429,13 @@ export function isDefaultFilters(state: ViewState): boolean {
   return (
     sameList(state.p, DEFAULT_VIEW_STATE.p) &&
     state.t.length === 0 &&
-    state.tl === DEFAULT_VIEW_STATE.tl &&
+    // `tl` is meaningless with fewer than two tags, so a stray `tl=and` is
+    // not an active filter on its own.
+    (state.tl === DEFAULT_VIEW_STATE.tl || state.t.length < 2) &&
+    (state.e?.length ?? 0) === 0 &&
     state.it.length === 0 &&
     state.st.length === 0 &&
+    (state.sd?.length ?? 0) === 0 &&
     state.rv === DEFAULT_VIEW_STATE.rv &&
     state.src.length === 0
   );
@@ -381,8 +445,14 @@ export function isDefaultFilters(state: ViewState): boolean {
 export function countActiveFilters(state: ViewState): number {
   let n = 0;
   if (!sameList(state.p, DEFAULT_VIEW_STATE.p)) n += state.p.length;
-  n += state.t.length + state.it.length + state.st.length + state.src.length;
-  if (state.tl !== DEFAULT_VIEW_STATE.tl) n += 1;
+  n +=
+    state.t.length +
+    (state.e?.length ?? 0) +
+    state.it.length +
+    state.st.length +
+    (state.sd?.length ?? 0) +
+    state.src.length;
+  if (state.tl !== DEFAULT_VIEW_STATE.tl && state.t.length >= 2) n += 1;
   if (state.rv !== DEFAULT_VIEW_STATE.rv) n += 1;
   return n;
 }
@@ -420,6 +490,29 @@ export const PILLAR_LABELS: Record<Pillar, string> = {
   vi: "Title VI",
   vii: "Title VII",
   ada: "ADA / Section 504",
+};
+
+export const SETTING_LABELS: Record<ViewSetting, string> = {
+  k12: "K-12",
+  postsec: "Postsecondary",
+  employment: "Employment",
+};
+
+export const INSTRUMENT_TYPE_LABELS: Record<ViewInstrumentType, string> = {
+  bill: "Bill",
+  statute: "Statute",
+  regulation: "Regulation",
+  guidance: "Guidance",
+  executive_order: "Executive order",
+  litigation: "Litigation",
+  ordinance: "Ordinance",
+};
+
+export const STANCE_LABELS: Record<ViewStance, string> = {
+  protective: "Protective",
+  restrictive: "Restrictive",
+  procedural: "Procedural",
+  uncoded: "Not yet coded",
 };
 
 function titleCase(value: string): string {
@@ -466,7 +559,7 @@ export function activeFilterChips(
       patch: { t: without(state.t, slug) },
     });
   }
-  if (state.tl !== DEFAULT_VIEW_STATE.tl) {
+  if (state.tl !== DEFAULT_VIEW_STATE.tl && state.t.length >= 2) {
     chips.push({
       id: "tl:and",
       label: "Match all selected issues",
@@ -474,11 +567,21 @@ export function activeFilterChips(
       patch: { tl: "or" },
     });
   }
+  for (const e of state.e ?? []) {
+    const label = SETTING_LABELS[e];
+    chips.push({
+      id: `e:${e}`,
+      label: `Setting: ${label}`,
+      description: `Setting is ${label}`,
+      patch: { e: without(state.e, e) },
+    });
+  }
   for (const it of state.it) {
+    const label = INSTRUMENT_TYPE_LABELS[it] ?? titleCase(it);
     chips.push({
       id: `it:${it}`,
-      label: `Type: ${titleCase(it)}`,
-      description: `Type is ${titleCase(it)}`,
+      label: `Type: ${label}`,
+      description: `Type is ${label}`,
       patch: { it: without(state.it, it) },
     });
   }
@@ -488,6 +591,15 @@ export function activeFilterChips(
       label: `Status: ${titleCase(st)}`,
       description: `Status is ${titleCase(st)}`,
       patch: { st: without(state.st, st) },
+    });
+  }
+  for (const sd of state.sd ?? []) {
+    const label = STANCE_LABELS[sd];
+    chips.push({
+      id: `sd:${sd}`,
+      label: `Stance: ${label}`,
+      description: `Stance is ${label}`,
+      patch: { sd: without(state.sd, sd) },
     });
   }
   if (state.rv !== DEFAULT_VIEW_STATE.rv) {
@@ -508,3 +620,53 @@ export function activeFilterChips(
   }
   return chips;
 }
+
+// ── Lifecycle status presets (Tier 2 drawer) ────────────────
+
+export type StatusPresetId = "all" | "law" | "pending" | "court" | "dead";
+
+export interface StatusPreset {
+  id: StatusPresetId;
+  label: string;
+  statuses: readonly ViewStatus[];
+}
+
+/** Quick `st` presets. Anything else is shown as "Custom". */
+export const STATUS_PRESETS: readonly StatusPreset[] = [
+  { id: "all", label: "All", statuses: [] },
+  { id: "law", label: "Law on the books", statuses: ["passed", "effective"] },
+  { id: "pending", label: "Pending", statuses: ["proposed"] },
+  { id: "court", label: "In court", statuses: ["enjoined"] },
+  { id: "dead", label: "Dead", statuses: ["failed", "vetoed", "repealed"] },
+];
+
+/** The preset matching `st` exactly (order-insensitive), or `"custom"`. */
+export function statusPresetFor(st: readonly ViewStatus[]): StatusPresetId | "custom" {
+  const sorted = sortByCatalog([...new Set(st)], STATUSES);
+  for (const preset of STATUS_PRESETS) {
+    if (sameList(sorted, preset.statuses)) return preset.id;
+  }
+  return "custom";
+}
+
+/** The `src` value list that hides the demo `fixture` corpus. */
+export function sourcesWithoutDemo(known: readonly string[]): string[] {
+  return [...new Set(known.filter((s) => s !== "fixture"))].sort();
+}
+
+/** Known ingest sources (`Instrument.source`), in display order. */
+export const KNOWN_SOURCES = [
+  "congress",
+  "federalregister",
+  "legiscan",
+  "openstates",
+  "fixture",
+] as const;
+
+export const SOURCE_LABELS: Record<(typeof KNOWN_SOURCES)[number], string> = {
+  congress: "Congress.gov",
+  federalregister: "Federal Register",
+  legiscan: "LegiScan",
+  openstates: "Open States",
+  fixture: "Demo data",
+};

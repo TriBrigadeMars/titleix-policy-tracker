@@ -1,13 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
 import { JurisdictionSelector } from "@/components/jurisdiction-selector";
 import { ComparisonMatrix } from "@/components/comparison-matrix";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PublicDataFreshness } from "@/components/public-data-freshness";
+import { FilterBar, type FilterOptions } from "@/components/filter-bar";
+import { MoreFiltersDrawer } from "@/components/more-filters-drawer";
+import { SavedViewsMenu } from "@/components/saved-views-menu";
+import type { FilterIssueTag } from "@/lib/filter-tags";
 import type { ComparisonFilterSummary, PublicFreshness } from "@/lib/queries";
 import {
   activeFilterChips,
@@ -48,6 +52,12 @@ export function ActiveFilterBar({
   jurisdictionCount?: number;
 }) {
   const [droppedDismissed, setDroppedDismissed] = useState(false);
+  const droppedKey = dropped.join("\0");
+  const [dismissedKey, setDismissedKey] = useState(droppedKey);
+  if (dismissedKey !== droppedKey) {
+    setDismissedKey(droppedKey);
+    setDroppedDismissed(false);
+  }
   const tagLabels = useMemo(
     () => new Map(issueTags.map((t) => [t.slug, t.label])),
     [issueTags]
@@ -153,8 +163,11 @@ export function Dashboard({
   cellNotes,
   freshness,
   viewState,
+  currentViewId,
   dropped = [],
   filterSummary,
+  filterTags,
+  filterOptions,
 }: {
   canEdit: boolean;
   jurisdictions: Jurisdiction[];
@@ -167,19 +180,31 @@ export function Dashboard({
   freshness: PublicFreshness;
   /** Parsed URL view. Absent = defaults (legacy callers). */
   viewState?: ViewState;
+  /** Saved-view id the URL currently resolves (`?v=<id>`), if any. */
+  currentViewId?: string | null;
   /** Params `parseView` ignored, for the dismissible notice. */
   dropped?: string[];
   /** Per-jurisdiction counts; present only when non-default filters are active. */
   filterSummary?: ComparisonFilterSummary[];
+  /** Tag tree (all enabled pillars + sub-tags) for the issue selector. */
+  filterTags?: FilterIssueTag[];
+  /** Feature flags + role for the filter UI. Absent = no filter controls (legacy callers). */
+  filterOptions?: FilterOptions;
 }) {
   const router = useRouter();
-  const [, startTransition] = useTransition();
+  const [pending, startTransition] = useTransition();
   const [selected, setSelected] = useState(selectedCodes);
+  const incomingKey = selectedCodes.join(",");
+  const [syncedKey, setSyncedKey] = useState(incomingKey);
   const view = viewState ?? defaultViewState();
 
-  useEffect(() => {
+  // Sync during render so Back/Forward (new codes from the URL) updates the
+  // picker before paint. Compare the serialized codes so a new array with the
+  // same contents does not clobber an in-progress selection.
+  if (syncedKey !== incomingKey) {
+    setSyncedKey(incomingKey);
     setSelected(selectedCodes);
-  }, [selectedCodes]);
+  }
 
   function onChange(codes: string[]) {
     setSelected(codes);
@@ -197,6 +222,24 @@ export function Dashboard({
     { shown: 0, total: 0 }
   );
   const resetHref = buildViewHref("/", resetFilters({ ...view, j: selected }));
+  const currentView: ViewState = { ...view, j: selected };
+
+  // Filter changes push history entries (Back undoes a filter); every other
+  // param, including `j`, is preserved by `buildViewHref`.
+  function navigateHref(href: string) {
+    startTransition(() => {
+      router.push(href, { scroll: false });
+    });
+  }
+  function navigate(patch: Partial<ViewState>) {
+    navigateHref(buildViewHref("/", currentView, patch));
+  }
+
+  const chipTags = useMemo(() => {
+    const base = allIssueTags ?? issueTags;
+    const extra = (filterTags ?? []).filter((t) => !base.some((b) => b.slug === t.slug));
+    return [...base, ...extra];
+  }, [allIssueTags, issueTags, filterTags]);
 
   return (
     <main id="main-content" tabIndex={-1} className="container mx-auto py-8 px-4 pb-20">
@@ -228,11 +271,41 @@ export function Dashboard({
           </CardTitle>
         </CardHeader>
         <CardContent>
+          {filterOptions && (
+            <div className="mb-4 space-y-3" aria-busy={pending}>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <FilterBar
+                  view={currentView}
+                  tags={filterTags ?? []}
+                  options={filterOptions}
+                  onNavigate={navigate}
+                  pending={pending}
+                />
+                <SavedViewsMenu
+                  view={currentView}
+                  options={filterOptions}
+                  signedIn={filterOptions.viewerRole !== null}
+                  currentViewId={currentViewId}
+                  onNavigateHref={navigateHref}
+                />
+              </div>
+              <MoreFiltersDrawer
+                // Re-mount when applied filters change so the draft matches.
+                // `j` is omitted: changing columns must not close the drawer
+                // or fire a filter navigation.
+                key={buildViewHref("/", { ...currentView, j: [] })}
+                view={currentView}
+                options={filterOptions}
+                onNavigate={navigate}
+                pending={pending}
+              />
+            </div>
+          )}
           <ActiveFilterBar
             pathname="/"
-            viewState={{ ...view, j: selected }}
+            viewState={currentView}
             dropped={dropped}
-            issueTags={allIssueTags ?? issueTags}
+            issueTags={chipTags}
             shown={totals?.shown}
             total={totals?.total}
             jurisdictionCount={filterSummary?.length}

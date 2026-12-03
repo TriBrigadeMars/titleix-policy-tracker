@@ -11,15 +11,58 @@ import type {
 } from "@/types";
 import type { UserRole } from "@/lib/roles";
 import type { TriageRelevanceFilter, UserListQuery } from "@/lib/search-params";
-import { triageWhere } from "@/lib/triage";
+import {
+  DEFAULT_PILLAR_ID,
+  effectivePillarTriage,
+  normalizePillarIds,
+  pillarIdsFromTokens,
+  pillarScopeWhere,
+  triageWhere,
+  type PolicyStanceValue,
+} from "@/lib/triage";
 import { Prisma } from "@prisma/client";
 import {
   INSTRUMENT_STATUS_VALUES,
   INSTRUMENT_TYPE_VALUES,
   type ReviewState,
+  type ViewState,
+  viewStateToFilter as baseViewStateToFilter,
 } from "@/lib/view-state";
 
-export { viewStateToFilter } from "@/lib/view-state";
+export const INSTRUMENT_SETTINGS = ["k12", "postsec", "employment"] as const;
+export type InstrumentSetting = (typeof INSTRUMENT_SETTINGS)[number];
+export const POLICY_STANCES = [
+  "PROTECTIVE",
+  "RESTRICTIVE",
+  "PROCEDURAL",
+  "UNCODED",
+] as const satisfies readonly PolicyStanceValue[];
+
+/**
+ * `ViewState` → query filter, adding the pillar scope from `p` (and the
+ * setting / stance filters when a view state carries them as `e` / `sd`).
+ */
+export function viewStateToFilter(
+  state: ViewState,
+  issueTags: readonly { id: string; slug: string }[]
+): InstrumentViewFilter {
+  const filter: InstrumentViewFilter = {
+    ...baseViewStateToFilter(state, issueTags),
+    pillarIds: pillarIdsFromTokens(state.p),
+  };
+  const extra = state as ViewState & { e?: readonly string[]; sd?: readonly string[] };
+  const settings = (extra.e ?? []).filter((v): v is InstrumentSetting =>
+    (INSTRUMENT_SETTINGS as readonly string[]).includes(v)
+  );
+  if (settings.length > 0) filter.settings = settings;
+  const stances = (extra.sd ?? [])
+    .map((v) => v.toUpperCase())
+    .filter((v): v is PolicyStanceValue =>
+      (POLICY_STANCES as readonly string[]).includes(v)
+    );
+  if (stances.length > 0) filter.stances = stances;
+  return filter;
+}
 
 export const cellNoteInclude = {
   jurisdiction: true,
@@ -33,12 +76,14 @@ export const instrumentNoteInclude = {
 
 export const instrumentInclude = {
   jurisdiction: true,
-  issueTags: { include: { issueTag: true } },
+  issueTags: { include: { issueTag: { include: { parent: true } } } },
+  pillars: true,
 } satisfies Prisma.InstrumentInclude;
 
 export const instrumentWithNotesInclude = {
   jurisdiction: true,
-  issueTags: { include: { issueTag: true } },
+  issueTags: { include: { issueTag: { include: { parent: true } } } },
+  pillars: true,
   notes: {
     include: instrumentNoteInclude,
     orderBy: { createdAt: "desc" },
@@ -50,9 +95,17 @@ export const instrumentWithNotesInclude = {
  * there but present (ordered) on triage/editor rows. Access stays
  * optional-chained so both shapes flow through `toInstrument`.
  */
-type InstrumentRow = Prisma.InstrumentGetPayload<{
-  include: typeof instrumentInclude;
-}> & {
+type InstrumentRow = Omit<
+  Prisma.InstrumentGetPayload<{ include: typeof instrumentInclude }>,
+  "pillars" | "issueTags"
+> & {
+  /** Optional so rows loaded without `pillars` still map (legacy triage). */
+  pillars?: Prisma.InstrumentPillarGetPayload<object>[];
+  issueTags: Array<{
+    issueTag: Prisma.IssueTagGetPayload<object> & {
+      parent?: Prisma.IssueTagGetPayload<object> | null;
+    };
+  }>;
   notes?: Prisma.InstrumentNoteGetPayload<{
     include: typeof instrumentNoteInclude;
   }>[];
@@ -87,7 +140,41 @@ function toIssueTag(row: {
   };
 }
 
-export function toInstrument(row: InstrumentRow): Instrument {
+type IssueTagLink = {
+  issueTag: Parameters<typeof toIssueTag>[0] & {
+    parent?: Parameters<typeof toIssueTag>[0] | null;
+  };
+};
+
+/**
+ * Matrix cells key on top-level tag ids. An instrument tagged only with a
+ * sub-tag (`campus-sa-clery`) must also appear in the parent row (`harassment`).
+ * Actual child links are kept so filters and triage still see the sub-tag.
+ */
+export function matrixIssueTags(links: IssueTagLink[]): { issueTag: IssueTag }[] {
+  const byId = new Map<string, IssueTag>();
+  for (const link of links) {
+    const tag = toIssueTag(link.issueTag);
+    byId.set(tag.id, tag);
+    if (link.issueTag.parent) {
+      const parent = toIssueTag(link.issueTag.parent);
+      byId.set(parent.id, parent);
+    }
+  }
+  return [...byId.values()].map((issueTag) => ({ issueTag }));
+}
+
+/**
+ * Map a row to the API shape. `triageStatus` / `relevanceConfidence` are the
+ * effective values for `pillarId` (its `InstrumentPillar` row, else the legacy
+ * Title IX columns).
+ */
+export function toInstrument(
+  row: InstrumentRow,
+  pillarId: string = DEFAULT_PILLAR_ID,
+  opts: { rollupSubtags?: boolean } = {}
+): Instrument {
+  const triage = effectivePillarTriage(row, pillarId);
   return {
     id: row.id,
     jurisdictionId: row.jurisdictionId,
@@ -95,7 +182,7 @@ export function toInstrument(row: InstrumentRow): Instrument {
     identifier: row.identifier,
     title: row.title,
     status: row.status,
-    triageStatus: row.triageStatus,
+    triageStatus: triage.triageStatus,
     source: row.source,
     sourceId: row.sourceId,
     introducedAt: iso(row.introducedAt),
@@ -103,11 +190,13 @@ export function toInstrument(row: InstrumentRow): Instrument {
     effectiveAt: iso(row.effectiveAt),
     sourceUrl: row.sourceUrl,
     rawSummary: row.rawSummary,
-    relevanceConfidence: row.relevanceConfidence,
+    relevanceConfidence: triage.relevanceConfidence,
     jurisdiction: toJurisdiction(row.jurisdiction),
-    issueTags: row.issueTags.map((link) => ({
-      issueTag: toIssueTag(link.issueTag),
-    })),
+    issueTags: opts.rollupSubtags
+      ? matrixIssueTags(row.issueTags)
+      : row.issueTags.map((link) => ({
+          issueTag: toIssueTag(link.issueTag),
+        })),
     notes: row.notes?.map((n) => ({
       id: n.id,
       instrumentId: n.instrumentId,
@@ -144,26 +233,86 @@ export async function getJurisdictions(): Promise<Jurisdiction[]> {
   return rows.map(toJurisdiction);
 }
 
-export async function getIssueTags(): Promise<IssueTag[]> {
+/**
+ * Matrix rows: top-level tags of the requested pillars. SV/DV/SA sub-tags
+ * (`parentId`) are never matrix rows; they ride along as `children`.
+ */
+export function matrixIssueTagWhere(
+  pillarIds?: readonly string[]
+): Prisma.IssueTagWhereInput {
+  const ids = normalizePillarIds(pillarIds);
+  return {
+    pillarId: ids.length === 1 ? ids[0] : { in: ids },
+    parentId: null,
+  };
+}
+
+/** Title IX matrix rows (the Phase 0 default). */
+export const MATRIX_ISSUE_TAG_WHERE = matrixIssueTagWhere([DEFAULT_PILLAR_ID]);
+
+export interface IssueTagWithChildren extends IssueTag {
+  pillarId: string;
+  parentId: string | null;
+  /** SV/DV/SA-style sub-tags, in sort order. */
+  children: IssueTag[];
+}
+
+/**
+ * Top-level tags for `pillarIds` (default Title IX), ordered by pillar then
+ * tag sort order, each with its sub-tags. Matrix row counts are unchanged
+ * because sub-tags are nested rather than returned as rows.
+ */
+export async function getIssueTags(
+  pillarIds?: readonly string[]
+): Promise<IssueTagWithChildren[]> {
   const rows = await prisma.issueTag.findMany({
-    orderBy: { sortOrder: "asc" },
+    where: matrixIssueTagWhere(pillarIds),
+    orderBy: [{ pillar: { sortOrder: "asc" } }, { sortOrder: "asc" }],
+    include: { children: { orderBy: { sortOrder: "asc" } } },
   });
-  return rows.map(toIssueTag);
+  return rows.map((row) => ({
+    ...toIssueTag(row),
+    pillarId: row.pillarId,
+    parentId: row.parentId,
+    children: (row.children ?? []).map(toIssueTag),
+  }));
+}
+
+/** Untagged within the pillar scope: no tag (or sub-tag) of these pillars. */
+function untaggedInPillarsWhere(
+  pillarIds: readonly string[]
+): Prisma.InstrumentWhereInput {
+  const ids = normalizePillarIds(pillarIds);
+  return {
+    issueTags: {
+      none: { issueTag: { pillarId: ids.length === 1 ? ids[0] : { in: ids } } },
+    },
+  };
+}
+
+/** A tag id matches itself or any of its sub-tags (`harassment` ⊇ `campus-sa-clery`). */
+function tagMatchWhere(tagIds: readonly string[]): Prisma.InstrumentIssueTagWhereInput {
+  const ids = [...tagIds];
+  return {
+    OR: [
+      { issueTagId: ids.length === 1 ? ids[0] : { in: ids } },
+      { issueTag: { parentId: ids.length === 1 ? ids[0] : { in: ids } } },
+    ],
+  };
 }
 
 export function instrumentComparisonWhere(input: {
   jurisdictionIds: string[];
   issueTagIds: string[];
+  pillarIds?: string[];
 }): Prisma.InstrumentWhereInput {
   const where: Prisma.InstrumentWhereInput = {
     jurisdictionId: { in: input.jurisdictionIds },
-    triageStatus: "RELEVANT",
+    AND: [pillarScopeWhere({ pillarIds: input.pillarIds, statuses: ["RELEVANT"] })],
   };
 
   if (input.issueTagIds.length > 0) {
-    where.issueTags = {
-      some: { issueTagId: { in: input.issueTagIds } },
-    };
+    where.issueTags = { some: tagMatchWhere(input.issueTagIds) };
   }
 
   return where;
@@ -172,6 +321,8 @@ export function instrumentComparisonWhere(input: {
 export function cellNoteComparisonWhere(input: {
   jurisdictionIds: string[];
   issueTagIds: string[];
+  /** When given (and no tag filter), notes are limited to these pillars' tags. */
+  pillarIds?: string[];
 }): Prisma.CellNoteWhereInput {
   const where: Prisma.CellNoteWhereInput = {
     jurisdictionId: { in: input.jurisdictionIds },
@@ -179,6 +330,9 @@ export function cellNoteComparisonWhere(input: {
 
   if (input.issueTagIds.length > 0) {
     where.issueTagId = { in: input.issueTagIds };
+  } else if (input.pillarIds && input.pillarIds.length > 0) {
+    const ids = normalizePillarIds(input.pillarIds);
+    where.issueTag = { pillarId: ids.length === 1 ? ids[0] : { in: ids } };
   }
 
   return where;
@@ -206,14 +360,41 @@ export interface InstrumentViewFilter {
   tagIds?: string[];
   /** `tl` — `"or"` (default): any tag; `"and"`: every tag. */
   tagLogic?: "or" | "and";
+  /** Pillar ids (`p` mapped through `pillarIdsFromTokens`). Default Title IX. */
+  pillarIds?: string[];
+  /** `e` — settings the instrument reaches (any of). Empty/undefined = all. */
+  settings?: InstrumentSetting[];
+  /** `sd` — per-pillar editor stance (any of). Empty/undefined = all. */
+  stances?: PolicyStanceValue[];
 }
 
-function reviewStateWhere(
+function reviewStatuses(
   reviewState: ReviewState | undefined
-): Prisma.InstrumentWhereInput["triageStatus"] {
-  return reviewState === "all"
-    ? { in: ["RELEVANT", "UNREVIEWED"] }
-    : "RELEVANT";
+): ("RELEVANT" | "UNREVIEWED")[] {
+  return reviewState === "all" ? ["RELEVANT", "UNREVIEWED"] : ["RELEVANT"];
+}
+
+/** Pillar-scoped review-state predicate (with optional per-pillar stance). */
+function reviewScopeWhere(
+  filter: Pick<InstrumentViewFilter, "reviewState" | "pillarIds" | "stances">
+): Prisma.InstrumentWhereInput {
+  return pillarScopeWhere({
+    pillarIds: filter.pillarIds,
+    statuses: reviewStatuses(filter.reviewState),
+    stances: filter.stances,
+  });
+}
+
+function knownSettings(values: readonly string[] | undefined): InstrumentSetting[] {
+  return [...new Set(values ?? [])].filter((v): v is InstrumentSetting =>
+    (INSTRUMENT_SETTINGS as readonly string[]).includes(v)
+  );
+}
+
+function knownStances(values: readonly string[] | undefined): PolicyStanceValue[] {
+  return [...new Set(values ?? [])].filter((v): v is PolicyStanceValue =>
+    (POLICY_STANCES as readonly string[]).includes(v)
+  );
 }
 
 function knownStatuses(values: InstrumentStatus[] | undefined): InstrumentStatus[] {
@@ -240,16 +421,21 @@ function sqlInList(values: readonly string[]): Prisma.Sql {
  * Single WHERE builder for the filtered public view. AND-of-tags is N ANDed
  * `some` clauses: Prisma `every` would mean "all of the instrument's tags are
  * in the set", which also matches untagged rows.
+ *
+ * Triage (and stance) are read per pillar from `InstrumentPillar`, falling
+ * back to the legacy Title IX columns only for rows with no pillar state.
  */
 export function instrumentViewWhere(
   input: { jurisdictionIds?: string[] } & InstrumentViewFilter
 ): Prisma.InstrumentWhereInput {
   const where: Prisma.InstrumentWhereInput = {};
+  const and: Prisma.InstrumentWhereInput[] = [
+    reviewScopeWhere({ ...input, stances: knownStances(input.stances) }),
+  ];
 
   if (input.jurisdictionIds) {
     where.jurisdictionId = { in: input.jurisdictionIds };
   }
-  where.triageStatus = reviewStateWhere(input.reviewState);
 
   const statuses = knownStatuses(input.statuses);
   if (statuses.length > 0) {
@@ -262,16 +448,21 @@ export function instrumentViewWhere(
   if (input.sources && input.sources.length > 0) {
     where.source = { in: input.sources };
   }
+  const settings = knownSettings(input.settings);
+  if (settings.length > 0) {
+    where.settings = { hasSome: settings };
+  }
 
   const tagIds = input.tagIds ?? [];
   if (tagIds.length === 1 || (tagIds.length > 1 && input.tagLogic !== "and")) {
-    where.issueTags = { some: { issueTagId: { in: tagIds } } };
+    where.issueTags = { some: tagMatchWhere(tagIds) };
   } else if (tagIds.length > 1) {
-    where.AND = tagIds.map((id) => ({
-      issueTags: { some: { issueTagId: id } },
-    }));
+    for (const id of tagIds) {
+      and.push({ issueTags: { some: tagMatchWhere([id]) } });
+    }
   }
 
+  where.AND = and;
   return where;
 }
 
@@ -283,8 +474,16 @@ export function isEmptyViewFilter(filter: InstrumentViewFilter | undefined): boo
       (filter.types?.length ?? 0) === 0 &&
       (filter.sources?.length ?? 0) === 0 &&
       (filter.tagIds?.length ?? 0) === 0 &&
+      knownSettings(filter.settings).length === 0 &&
+      knownStances(filter.stances).length === 0 &&
+      isDefaultPillarScope(filter.pillarIds) &&
       (filter.reviewState ?? "verified") === "verified")
   );
+}
+
+function isDefaultPillarScope(pillarIds: readonly string[] | undefined): boolean {
+  const ids = normalizePillarIds(pillarIds);
+  return ids.length === 1 && ids[0] === DEFAULT_PILLAR_ID;
 }
 
 export async function getInstrumentsForComparison(input: {
@@ -302,22 +501,25 @@ export async function getInstrumentsForComparison(input: {
         jurisdictionIds: input.jurisdictionIds,
         issueTagIds: input.issueTagIds ?? [],
       });
+  const pillarId = normalizePillarIds(input.filter?.pillarIds)[0];
   const rows = await prisma.instrument.findMany({
     where,
     include: instrumentInclude,
     orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
   });
-  return rows.map(toInstrument);
+  return rows.map((row) => toInstrument(row, pillarId, { rollupSubtags: true }));
 }
 
 export async function getCellNotesForComparison(input: {
   jurisdictionIds: string[];
   issueTagIds?: string[];
+  pillarIds?: string[];
 }): Promise<CellNote[]> {
   const rows = await prisma.cellNote.findMany({
     where: cellNoteComparisonWhere({
       jurisdictionIds: input.jurisdictionIds,
       issueTagIds: input.issueTagIds ?? [],
+      pillarIds: input.pillarIds,
     }),
     include: cellNoteInclude,
   });
@@ -348,10 +550,10 @@ export async function getComparisonFilterSummary(
   if (jurisdictionIds.length === 0) return [];
 
   const tagFiltered = (filter.tagIds?.length ?? 0) > 0;
-  const base = {
+  const base: Prisma.InstrumentWhereInput = {
     jurisdictionId: { in: jurisdictionIds },
-    triageStatus: reviewStateWhere(filter.reviewState),
-  } satisfies Prisma.InstrumentWhereInput;
+    AND: [reviewScopeWhere({ pillarIds: filter.pillarIds, reviewState: filter.reviewState })],
+  };
 
   const [totals, shown, untagged] = await Promise.all([
     prisma.instrument.groupBy({
@@ -368,8 +570,10 @@ export async function getComparisonFilterSummary(
       ? prisma.instrument.groupBy({
           by: ["jurisdictionId"],
           where: {
-            ...instrumentViewWhere({ jurisdictionIds, ...filter, tagIds: [] }),
-            issueTags: { none: {} },
+            AND: [
+              instrumentViewWhere({ jurisdictionIds, ...filter, tagIds: [] }),
+              untaggedInPillarsWhere(normalizePillarIds(filter.pillarIds)),
+            ],
           },
           _count: { id: true },
         })
@@ -409,7 +613,7 @@ export async function getDefaultComparisonCodes(
   const counts = await prisma.instrument.groupBy({
     by: ["jurisdictionId"],
     where: isEmptyViewFilter(filter)
-      ? { triageStatus: "RELEVANT" }
+      ? pillarScopeWhere({ statuses: ["RELEVANT"] })
       : instrumentViewWhere({ ...filter }),
     _count: { id: true },
   });
@@ -467,12 +671,21 @@ export async function getDefaultComparisonCodes(
   return stateCodes;
 }
 
+const TRIAGE_STATUSES = ["UNREVIEWED", "RELEVANT", "NOT_RELEVANT"] as const;
+
+/**
+ * Triage queue predicate for one pillar (default Title IX). Status comes from
+ * that pillar's `InstrumentPillar` row; "untagged" means no tag of that
+ * pillar, so another pillar's tags never hide a row from this queue.
+ */
 export function instrumentTriageWhere(input: {
   jurisdictionId?: string;
   status?: InstrumentStatus;
   relevance: TriageRelevanceFilter;
+  pillarId?: string;
 }): Prisma.InstrumentWhereInput {
   const where: Prisma.InstrumentWhereInput = {};
+  const pillarIds = [input.pillarId ?? DEFAULT_PILLAR_ID];
 
   if (input.jurisdictionId) {
     where.jurisdictionId = input.jurisdictionId;
@@ -483,13 +696,21 @@ export function instrumentTriageWhere(input: {
   }
 
   if (input.relevance === "relevant_untagged") {
-    where.triageStatus = "RELEVANT";
-    where.issueTags = { none: {} };
+    where.AND = [
+      pillarScopeWhere({ pillarIds, statuses: ["RELEVANT"] }),
+      untaggedInPillarsWhere(pillarIds),
+    ];
     return where;
   }
 
   if (input.relevance !== "all") {
-    Object.assign(where, triageWhere(input.relevance));
+    const legacy = triageWhere(input.relevance).triageStatus;
+    if (typeof legacy === "string") {
+      where.AND = [pillarScopeWhere({ pillarIds, statuses: [legacy] })];
+    }
+  } else {
+    // "All" means every row in this pillar's queue, never other pillars' rows.
+    where.AND = [pillarScopeWhere({ pillarIds, statuses: [...TRIAGE_STATUSES] })];
   }
 
   return where;
@@ -500,6 +721,7 @@ export async function getInstrumentsForTriage(input: {
   status?: InstrumentStatus;
   relevance: TriageRelevanceFilter;
   limit?: number;
+  pillarId?: string;
 }): Promise<Instrument[]> {
   let jurisdictionId: string | undefined;
 
@@ -517,13 +739,14 @@ export async function getInstrumentsForTriage(input: {
       jurisdictionId,
       status: input.status,
       relevance: input.relevance,
+      pillarId: input.pillarId,
     }),
     include: instrumentWithNotesInclude,
     orderBy: [{ lastCheckedAt: "desc" }, { createdAt: "desc" }],
     take: input.limit ?? 50,
   });
 
-  return rows.map(toInstrument);
+  return rows.map((row) => toInstrument(row, input.pillarId));
 }
 
 export interface TriageQueueCounts {
@@ -531,11 +754,15 @@ export interface TriageQueueCounts {
   relevantUntagged: number;
 }
 
-export async function getTriageQueueCounts(): Promise<TriageQueueCounts> {
+export async function getTriageQueueCounts(
+  pillarId: string = DEFAULT_PILLAR_ID
+): Promise<TriageQueueCounts> {
   const [unreviewed, relevantUntagged] = await Promise.all([
-    prisma.instrument.count({ where: { triageStatus: "UNREVIEWED" } }),
     prisma.instrument.count({
-      where: { triageStatus: "RELEVANT", issueTags: { none: {} } },
+      where: instrumentTriageWhere({ relevance: "unreviewed", pillarId }),
+    }),
+    prisma.instrument.count({
+      where: instrumentTriageWhere({ relevance: "relevant_untagged", pillarId }),
     }),
   ]);
   return { unreviewed, relevantUntagged };
@@ -599,14 +826,66 @@ export async function getPublicFreshness(): Promise<PublicFreshness> {
 }
 
 /**
+ * SQL twin of `pillarScopeWhere` over alias `i` (instruments): a matching
+ * `instrument_pillars` row, or — for Title IX only — the legacy columns of a
+ * row with no pillar state at all.
+ */
+export function pillarScopeSql(input: {
+  pillarIds?: readonly string[];
+  statuses: readonly string[];
+  stances?: readonly string[];
+}): Prisma.Sql {
+  const pillarIds = normalizePillarIds(input.pillarIds);
+  const stances = input.stances && input.stances.length > 0 ? input.stances : null;
+  const rowStance = stances
+    ? Prisma.sql` AND ip.stance::text IN (${sqlInList(stances)})`
+    : Prisma.empty;
+  const scoped = Prisma.sql`EXISTS (SELECT 1 FROM instrument_pillars ip WHERE ip.instrument_id = i.id AND ip.pillar_id IN (${sqlInList(pillarIds)}) AND ip.triage_status::text IN (${sqlInList(input.statuses)})${rowStance})`;
+  if (!pillarIds.includes(DEFAULT_PILLAR_ID)) return scoped;
+  const legacyStance = stances
+    ? Prisma.sql` AND i.stance::text IN (${sqlInList(stances)})`
+    : Prisma.empty;
+  return Prisma.sql`(${scoped} OR (NOT EXISTS (SELECT 1 FROM instrument_pillars ip0 WHERE ip0.instrument_id = i.id) AND i.triage_status::text IN (${sqlInList(input.statuses)})${legacyStance}))`;
+}
+
+/** Tag-link predicate over alias `t` (issue_tags): the tag or one of its sub-tags. */
+function tagMatchSql(tagIds: readonly string[]): Prisma.Sql {
+  return Prisma.sql`(t.id IN (${sqlInList(tagIds)}) OR t.parent_id IN (${sqlInList(tagIds)}))`;
+}
+
+/**
+ * Distinct matrix rows (sub-tags roll up to their parent) per jurisdiction,
+ * counting only tags of the pillars in scope.
+ */
+function tagCountSql(
+  filter: InstrumentViewFilter,
+  tagIds: readonly string[]
+): Prisma.Sql {
+  const pillarIds = normalizePillarIds(filter.pillarIds);
+  const tagScope =
+    tagIds.length > 0 ? Prisma.sql` AND ${tagMatchSql(tagIds)}` : Prisma.empty;
+  return Prisma.sql`
+        SELECT i.jurisdiction_id, COUNT(DISTINCT COALESCE(t.parent_id, t.id)) AS tag_count
+        FROM instrument_issue_tags iit
+        JOIN instruments i ON i.id = iit.instrument_id
+        JOIN issue_tags t ON t.id = iit.issue_tag_id
+        WHERE ${instrumentViewSql(filter)}
+          AND t.pillar_id IN (${sqlInList(pillarIds)})${tagScope}
+        GROUP BY i.jurisdiction_id
+      `;
+}
+
+/**
  * SQL predicate over alias `i` (instruments) matching `instrumentViewWhere`
  * minus the jurisdiction clause. Used by the raw tag-count aggregate.
  */
 export function instrumentViewSql(filter: InstrumentViewFilter): Prisma.Sql {
   const parts: Prisma.Sql[] = [
-    filter.reviewState === "all"
-      ? Prisma.sql`i.triage_status::text IN ('RELEVANT', 'UNREVIEWED')`
-      : Prisma.sql`i.triage_status::text = 'RELEVANT'`,
+    pillarScopeSql({
+      pillarIds: filter.pillarIds,
+      statuses: reviewStatuses(filter.reviewState),
+      stances: knownStances(filter.stances),
+    }),
   ];
   const statuses = knownStatuses(filter.statuses);
   if (statuses.length > 0) {
@@ -619,17 +898,17 @@ export function instrumentViewSql(filter: InstrumentViewFilter): Prisma.Sql {
   if (filter.sources && filter.sources.length > 0) {
     parts.push(Prisma.sql`i.source IN (${sqlInList(filter.sources)})`);
   }
+  const settings = knownSettings(filter.settings);
+  if (settings.length > 0) {
+    parts.push(Prisma.sql`i.settings && ARRAY[${sqlInList(settings)}]::text[]`);
+  }
   const tagIds = filter.tagIds ?? [];
+  const tagExists = (ids: readonly string[]) =>
+    Prisma.sql`EXISTS (SELECT 1 FROM instrument_issue_tags f JOIN issue_tags t ON t.id = f.issue_tag_id WHERE f.instrument_id = i.id AND ${tagMatchSql(ids)})`;
   if (tagIds.length === 1 || (tagIds.length > 1 && filter.tagLogic !== "and")) {
-    parts.push(
-      Prisma.sql`EXISTS (SELECT 1 FROM instrument_issue_tags f WHERE f.instrument_id = i.id AND f.issue_tag_id IN (${sqlInList(tagIds)}))`
-    );
+    parts.push(tagExists(tagIds));
   } else if (tagIds.length > 1) {
-    for (const id of tagIds) {
-      parts.push(
-        Prisma.sql`EXISTS (SELECT 1 FROM instrument_issue_tags f WHERE f.instrument_id = i.id AND f.issue_tag_id = ${id})`
-      );
-    }
+    for (const id of tagIds) parts.push(tagExists([id]));
   }
   return Prisma.join(parts, " AND ");
 }
@@ -646,6 +925,7 @@ export async function getHeatmapSummaries(
   if (!isEmptyViewFilter(filter)) {
     return getFilteredHeatmapSummaries(filter!);
   }
+  const relevant = pillarScopeWhere({ statuses: ["RELEVANT"] });
   const [
     jurisdictions,
     relevantGroups,
@@ -659,28 +939,25 @@ export async function getHeatmapSummaries(
     }),
     prisma.instrument.groupBy({
       by: ["jurisdictionId"],
-      where: { triageStatus: "RELEVANT" },
+      where: relevant,
       _count: { id: true },
     }),
     prisma.instrument.groupBy({
       by: ["jurisdictionId"],
-      where: { triageStatus: "RELEVANT", status: "PROPOSED" },
+      where: { AND: [relevant, { status: "PROPOSED" }] },
       _count: { id: true },
     }),
     // Distinct issue tags per jurisdiction, aggregated in SQL. Loading every
     // link row into memory does not scale with the instrument table.
-    prisma.$queryRaw<{ jurisdiction_id: string; tag_count: bigint }[]>`
-        SELECT i.jurisdiction_id, COUNT(DISTINCT iit.issue_tag_id) AS tag_count
-        FROM instrument_issue_tags iit
-        JOIN instruments i ON i.id = iit.instrument_id
-        WHERE i.triage_status = 'RELEVANT'
-        GROUP BY i.jurisdiction_id
-      `,
+    prisma.$queryRaw<{ jurisdiction_id: string; tag_count: bigint }[]>(
+      tagCountSql({}, [])
+    ),
     prisma.cellNote.groupBy({
       by: ["jurisdictionId"],
+      where: { issueTag: { pillarId: DEFAULT_PILLAR_ID } },
       _count: { id: true },
     }),
-    prisma.issueTag.count(),
+    prisma.issueTag.count({ where: MATRIX_ISSUE_TAG_WHERE }),
   ]);
 
   const tagCountMap = new Map(
@@ -713,10 +990,10 @@ async function getFilteredHeatmapSummaries(
 ): Promise<HeatmapSummary[]> {
   const where = instrumentViewWhere({ ...filter });
   const tagIds = filter.tagIds ?? [];
-  const tagScope =
-    tagIds.length > 0
-      ? Prisma.sql`AND iit.issue_tag_id IN (${sqlInList(tagIds)})`
-      : Prisma.empty;
+  const pillarIds = normalizePillarIds(filter.pillarIds);
+  const pillarTagWhere: Prisma.IssueTagWhereInput = {
+    pillarId: pillarIds.length === 1 ? pillarIds[0] : { in: pillarIds },
+  };
 
   const [
     jurisdictions,
@@ -732,7 +1009,10 @@ async function getFilteredHeatmapSummaries(
     }),
     prisma.instrument.groupBy({
       by: ["jurisdictionId"],
-      where: { triageStatus: reviewStateWhere(filter.reviewState) },
+      where: reviewScopeWhere({
+        pillarIds: filter.pillarIds,
+        reviewState: filter.reviewState,
+      }),
       _count: { id: true },
     }),
     prisma.instrument.groupBy({
@@ -745,19 +1025,20 @@ async function getFilteredHeatmapSummaries(
       where: { AND: [where, { status: "PROPOSED" }] },
       _count: { id: true },
     }),
-    prisma.$queryRaw<{ jurisdiction_id: string; tag_count: bigint }[]>`
-        SELECT i.jurisdiction_id, COUNT(DISTINCT iit.issue_tag_id) AS tag_count
-        FROM instrument_issue_tags iit
-        JOIN instruments i ON i.id = iit.instrument_id
-        WHERE ${instrumentViewSql(filter)} ${tagScope}
-        GROUP BY i.jurisdiction_id
-      `,
+    prisma.$queryRaw<{ jurisdiction_id: string; tag_count: bigint }[]>(
+      tagCountSql(filter, tagIds)
+    ),
     prisma.cellNote.groupBy({
       by: ["jurisdictionId"],
-      ...(tagIds.length > 0 ? { where: { issueTagId: { in: tagIds } } } : {}),
+      where:
+        tagIds.length > 0
+          ? { issueTagId: { in: tagIds } }
+          : { issueTag: pillarTagWhere },
       _count: { id: true },
     }),
-    tagIds.length > 0 ? Promise.resolve(tagIds.length) : prisma.issueTag.count(),
+    tagIds.length > 0
+      ? Promise.resolve(tagIds.length)
+      : prisma.issueTag.count({ where: matrixIssueTagWhere(pillarIds) }),
   ]);
 
   const toMap = (groups: { jurisdictionId: string; _count: { id: number } }[]) =>

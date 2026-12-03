@@ -1,0 +1,50 @@
+{
+  "slug": "crdc-lea",
+  "name": "Civil Rights Data Collection 2021-22 (district aggregates)",
+  "sourceAgency": "U.S. Department of Education, Office for Civil Rights",
+  "sourceUrl": "https://civilrightsdata.ed.gov/data",
+  "license": "Public domain (U.S. federal government work)",
+  "redistributable": true,
+  "description": "School-reported allegations of harassment or bullying on the basis of sex, race/color/national origin and disability, summed to the school district (LEA).",
+  "defaultScale": "LEA",
+  "pillars": ["title_ix", "title_vi", "ada_504"],
+  "metrics": [
+    {
+      "code": "harassment_allegations_sex",
+      "label": "Allegations of harassment or bullying on the basis of sex",
+      "unit": "allegations",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Administrative counts reported by schools. Higher counts can reflect better identification and reporting; do not rank districts by them.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": "SCH_HBALLEGATIONS_SEX"
+    },
+    {
+      "code": "harassment_allegations_race",
+      "label": "Allegations of harassment or bullying on the basis of race, color or national origin",
+      "unit": "allegations",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Administrative counts reported by schools. Higher counts can reflect better identification and reporting; do not rank districts by them.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "SCH_HBALLEGATIONS_RAC"
+    },
+    {
+      "code": "harassment_allegations_disability",
+      "label": "Allegations of harassment or bullying on the basis of disability",
+      "unit": "allegations",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Administrative counts reported by schools. Higher counts can reflect better identification and reporting; do not rank districts by them.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "SCH_HBALLEGATIONS_DIS"
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "School-level rows are summed to LEAID. Negative CRDC reserve codes are never added: not-applicable codes are skipped, and any other reserve code in a district makes that district's total SUPPRESSED (NULL) because the sum would be incomplete. Verify column names and reserve-code meanings against the 2021-22 file layout before release.",
+  "release": { "label": "2021-22", "vintage": "2021-22", "releasedAt": null }
+}

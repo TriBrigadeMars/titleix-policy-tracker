@@ -60,32 +60,36 @@ model User {
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
-  accounts      Account[]
-  sessions      Session[]
-  instrumentNotes InstrumentNote[]
-  cellNotes     CellNote[]
+  accounts             Account[]
+  sessions             Session[]
+  instrumentNotes      InstrumentNote[]
+  cellNotes            CellNote[]
+  savedViews           SavedView[]
+  policyCodings        PolicyCoding[]
+  featureConfigUpdates AppFeatureConfig[]
 
   @@map("users")
 }
 
 enum UserRole {
-  READER   // public read (must be signed in, but no edit rights)
-  EDITOR   // can tag, write notes, triage instruments
-  ADMIN    // can manage users, full access
+  READER // public read (must be signed in, but no edit rights)
+  EDITOR // can tag, write notes, triage instruments
+  ADMIN // can manage users, full access
 
   @@map("user_role")
 }
 
 model Jurisdiction {
-  id          String   @id @default(cuid())
-  code        String   @unique // "US", "CA", "TX", etc.
-  name        String   // "United States", "California", "Texas"
-  level       JurisdictionLevel
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  id        String            @id @default(cuid())
+  code      String            @unique // "US", "CA", "TX", etc.
+  name      String // "United States", "California", "Texas"
+  level     JurisdictionLevel
+  createdAt DateTime          @default(now()) @map("created_at")
+  updatedAt DateTime          @updatedAt @map("updated_at")
 
-  instruments Instrument[]
-  cellNotes   CellNote[]
+  instruments   Instrument[]
+  cellNotes     CellNote[]
+  policyCodings PolicyCoding[]
 
   @@map("jurisdictions")
 }
@@ -102,73 +106,153 @@ enum IngestRunStatus {
 /// public pages reads the latest successful row, not a guess from instrument
 /// timestamps. Retrying ingest creates a new run; instrument rows stay unique.
 model IngestRun {
-  id         String          @id @default(cuid())
-  source     String
-  status     IngestRunStatus @default(RUNNING)
-  startedAt  DateTime        @default(now()) @map("started_at")
-  finishedAt DateTime?       @map("finished_at")
-  upserted   Int             @default(0)
-  skipped    Int             @default(0)
-  dropped    Int             @default(0)
-  errorClass String?         @map("error_class")
+  id           String          @id @default(cuid())
+  source       String
+  status       IngestRunStatus @default(RUNNING)
+  startedAt    DateTime        @default(now()) @map("started_at")
+  finishedAt   DateTime?       @map("finished_at")
+  upserted     Int             @default(0)
+  skipped      Int             @default(0)
+  dropped      Int             @default(0)
+  errorClass   String?         @map("error_class")
+  /// Why a capped/paged run stopped early (e.g. "pillar_cap", "quota").
+  stopReason   String?         @map("stop_reason")
+  /// Kept-row counts per pillar id, e.g. {"title_ix": 12, "title_vii": 3}.
+  pillarCounts Json?           @map("pillar_counts")
+  /// Opaque adapter cursor so capped runs resume instead of skipping pages.
+  cursorAt     String?         @map("cursor_at")
 
   @@index([status, finishedAt])
   @@map("ingest_runs")
 }
 
+// Values added in 20261203000000_expand_enums (own migration: Postgres and
+// PGlite cannot use a new enum value in the transaction that adds it).
 enum JurisdictionLevel {
   FEDERAL
   STATE
+  COUNTY
+  MUNICIPAL
+  SCHOOL_DISTRICT
 
   @@map("jurisdiction_level")
+}
+
+// ── Policy pillars (Title IX, VI, VII, ADA/§504) ───────────
+
+/// One civil-rights statute family. Canonical rows are inserted by migration
+/// 20261203010000_multi_pillar_and_views and mirrored in
+/// `POLICY_PILLARS_CATALOG` (src/lib/seed-catalog.ts).
+model PolicyPillar {
+  id          String   @id // "title_ix", "title_vi", "title_vii", "ada_504"
+  urlToken    String   @unique @map("url_token") // "ix", "vi", "vii", "ada"
+  label       String
+  shortLabel  String   @map("short_label")
+  description String?
+  sortOrder   Int      @map("sort_order")
+  enabled     Boolean  @default(false)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  issueTags         IssueTag[]
+  instrumentPillars InstrumentPillar[]
+  datasetPillars    GeoDatasetPillar[]
+  policyCodings     PolicyCoding[]
+
+  @@map("policy_pillars")
+}
+
+/// Per-pillar triage. `triageStatus` / `relevanceConfidence` / `stance` are
+/// editor-owned; `matchScore` / `matchedTerms` are machine-owned.
+model InstrumentPillar {
+  instrumentId        String       @map("instrument_id")
+  pillarId            String       @map("pillar_id")
+  triageStatus        TriageStatus @default(UNREVIEWED) @map("triage_status")
+  relevanceConfidence Int?         @map("relevance_confidence")
+  matchScore          Int?         @map("match_score")
+  matchedTerms        String[]     @default([]) @map("matched_terms")
+  stance              PolicyStance @default(UNCODED)
+  createdAt           DateTime     @default(now()) @map("created_at")
+  updatedAt           DateTime     @updatedAt @map("updated_at")
+
+  instrument Instrument   @relation(fields: [instrumentId], references: [id], onDelete: Cascade)
+  pillar     PolicyPillar @relation(fields: [pillarId], references: [id])
+
+  @@id([instrumentId, pillarId])
+  @@index([pillarId, triageStatus])
+  @@map("instrument_pillars")
+}
+
+enum PolicyStance {
+  PROTECTIVE
+  RESTRICTIVE
+  PROCEDURAL
+  UNCODED
+
+  @@map("policy_stance")
 }
 
 model IssueTag {
   id          String   @id @default(cuid())
   slug        String   @unique // machine id: "coverage", "athletics", etc.
-  label       String   // human label: "Who is covered"
+  label       String // human label: "Who is covered"
   sortOrder   Int      @map("sort_order")
-  description String?  // optional longer explanation
+  description String? // optional longer explanation
+  pillarId    String   @default("title_ix") @map("pillar_id")
+  /// SV/DV/SA sub-tags point at their top-level matrix row.
+  parentId    String?  @map("parent_id")
+  /// Cross-pillar thematic alignment ("coverage", "harassment", ...).
+  theme       String?
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
+
+  pillar   PolicyPillar @relation(fields: [pillarId], references: [id])
+  parent   IssueTag?    @relation("IssueTagHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children IssueTag[]   @relation("IssueTagHierarchy")
 
   instrumentTags InstrumentIssueTag[]
   cellNotes      CellNote[]
 
+  @@index([pillarId, parentId])
   @@map("issue_tags")
 }
 
 // ── Instruments (extensible type) ──────────────────────────
 
 model Instrument {
-  id                String           @id @default(cuid())
-  jurisdictionId    String           @map("jurisdiction_id")
-  type              InstrumentType   // Prisma enum — adding a value requires a migration
-  identifier        String           // bill number, CFR cite, chapter, etc.
-  title             String
-  status            InstrumentStatus
-  triageStatus      TriageStatus     @default(UNREVIEWED) @map("triage_status")
-  source            String?          @map("source")
-  sourceId          String?          @map("source_id")
-  introducedAt      DateTime?        @map("introduced_at")
-  passedAt          DateTime?        @map("passed_at")
-  effectiveAt       DateTime?        @map("effective_at")
-  sourceUrl         String?          @map("source_url")
-  rawSummary        String?          @map("raw_summary") // from API, unverified
-  lastCheckedAt     DateTime?        @map("last_checked_at")
-    relevanceConfidence Int?           @map("relevance_confidence") // 0-100
-  createdAt         DateTime         @default(now()) @map("created_at")
-  updatedAt         DateTime         @updatedAt @map("updated_at")
+  id                  String           @id @default(cuid())
+  jurisdictionId      String           @map("jurisdiction_id")
+  type                InstrumentType // Prisma enum — adding a value requires a migration
+  identifier          String // bill number, CFR cite, chapter, etc.
+  title               String
+  status              InstrumentStatus
+  triageStatus        TriageStatus     @default(UNREVIEWED) @map("triage_status")
+  source              String?          @map("source")
+  sourceId            String?          @map("source_id")
+  introducedAt        DateTime?        @map("introduced_at")
+  passedAt            DateTime?        @map("passed_at")
+  effectiveAt         DateTime?        @map("effective_at")
+  sourceUrl           String?          @map("source_url")
+  rawSummary          String?          @map("raw_summary") // from API, unverified
+  lastCheckedAt       DateTime?        @map("last_checked_at")
+  relevanceConfidence Int?             @map("relevance_confidence") // 0-100
+  /// Settings the instrument reaches: "k12", "postsec", "employment".
+  settings            String[]         @default([])
+  commentsCloseAt     DateTime?        @map("comments_close_at")
+  stance              PolicyStance     @default(UNCODED)
+  createdAt           DateTime         @default(now()) @map("created_at")
+  updatedAt           DateTime         @updatedAt @map("updated_at")
 
-  jurisdiction   Jurisdiction       @relation(fields: [jurisdictionId], references: [id])
-  issueTags      InstrumentIssueTag[]
-  notes          InstrumentNote[]
+  jurisdiction Jurisdiction         @relation(fields: [jurisdictionId], references: [id])
+  issueTags    InstrumentIssueTag[]
+  notes        InstrumentNote[]
+  pillars      InstrumentPillar[]
 
   @@unique([jurisdictionId, type, identifier])
   @@unique([source, sourceId])
   @@index([jurisdictionId, status])
   @@index([triageStatus, status])
-    @@index([type])
+  @@index([type])
   @@index([lastCheckedAt])
   @@map("instruments")
 }
@@ -181,13 +265,17 @@ enum TriageStatus {
   @@map("triage_status")
 }
 
-// Instrument types. Adding a value requires a Prisma migration.
-// V1: BILL, STATUTE, REGULATION
-// Future: GUIDANCE, EXECUTIVE_ORDER, COURT_ORDER
+// Instrument types. Adding a value requires a Prisma migration in its own
+// directory (see 20261203000000_expand_enums).
+// LITIGATION covers dockets, complaints, injunctions and court orders.
 enum InstrumentType {
   BILL
   STATUTE
   REGULATION
+  GUIDANCE
+  EXECUTIVE_ORDER
+  LITIGATION
+  ORDINANCE
 
   @@map("instrument_type")
 }
@@ -250,4 +338,252 @@ model CellNote {
 
   @@unique([jurisdictionId, issueTagId])
   @@map("cell_notes")
+}
+
+// ── Saved views & feature flags ────────────────────────────
+
+/// A named comparison URL query. Presets are curated; custom views belong to
+/// their owner and survive owner deletion as orphaned (ownerId = NULL) rows.
+model SavedView {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  query       String // serialized view-state query string, e.g. "p=ix&t=harassment"
+  isPreset    Boolean  @default(false) @map("is_preset")
+  isPublic    Boolean  @default(false) @map("is_public")
+  ownerId     String?  @map("owner_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  owner User? @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+
+  @@index([ownerId])
+  @@map("saved_views")
+}
+
+/// Singleton (id = "default") instance-wide feature flags.
+model AppFeatureConfig {
+  id                   String   @id @default("default")
+  enabledPillars       String[] @default(["title_ix"]) @map("enabled_pillars")
+  stanceEnabled        Boolean  @default(false) @map("stance_enabled")
+  geoEnabled           Boolean  @default(true) @map("geo_enabled")
+  libraryEnabled       Boolean  @default(false) @map("library_enabled")
+  customImportsEnabled Boolean  @default(false) @map("custom_imports_enabled")
+  /// Minimum agency NIBRS coverage before an FBI CDE value is shown.
+  nibrsCoverageFloor   Float    @default(0.8) @map("nibrs_coverage_floor")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+  updatedById          String?  @map("updated_by_id")
+
+  updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("app_feature_config")
+}
+
+// ── Spatial / statistical geography ────────────────────────
+// Statistical geographies (GeoUnit) are deliberately separate from legal
+// jurisdictions (Jurisdiction). No PostGIS: everything must run on PGlite.
+
+enum GeoScale {
+  COUNTRY
+  STATE
+  COUNTY
+  PLACE
+  LEA
+  SCHOOL
+  CAMPUS
+  TRACT
+  ZCTA
+  HPSA
+
+  @@map("geo_scale")
+}
+
+enum MeasureType {
+  SURVEY_PREVALENCE
+  REPORTED_INCIDENT
+  ADMIN_COUNT
+  ENFORCEMENT_PROCESS
+  COMPOSITE_INDEX
+  MORTALITY
+  ACCESS_PROXY
+
+  @@map("measure_type")
+}
+
+enum SuppressionReason {
+  NONE
+  SMALL_CELL
+  UNSTABLE
+  LOW_COVERAGE
+  NOT_REPORTED
+  PH
+  GQ
+  SUPPRESSED
+
+  @@map("suppression_reason")
+}
+
+model GeoUnit {
+  id        String   @id // canonical key: "US", "STATE:06", "COUNTY:06037", "CAMPUS:110635"
+  scale     GeoScale
+  code      String
+  name      String
+  stateCode String?  @map("state_code")
+  parentId  String?  @map("parent_id")
+  vintage   String   @default("2022")
+  lat       Float?
+  lon       Float?
+  bbox      Float[]  @default([]) // [minLon, minLat, maxLon, maxLat]
+  metadata  Json?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  parent        GeoUnit?         @relation("GeoUnitHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children      GeoUnit[]        @relation("GeoUnitHierarchy")
+  observations  GeoObservation[]
+  crosswalkFrom GeoCrosswalk[]   @relation("CrosswalkFrom")
+  crosswalkTo   GeoCrosswalk[]   @relation("CrosswalkTo")
+
+  @@unique([scale, code, vintage])
+  @@index([scale, stateCode])
+  @@index([parentId])
+  @@map("geo_units")
+}
+
+model GeoDataset {
+  id                String   @id
+  slug              String   @unique
+  name              String
+  sourceAgency      String   @map("source_agency")
+  sourceUrl         String   @map("source_url")
+  license           String?
+  redistributable   Boolean  @default(false)
+  description       String?
+  defaultScale      GeoScale @map("default_scale")
+  isCommunityMirror Boolean  @default(false) @map("is_community_mirror")
+  provenanceNote    String?  @map("provenance_note")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  pillars  GeoDatasetPillar[]
+  releases GeoDatasetRelease[]
+  metrics  GeoMetric[]
+
+  @@map("geo_datasets")
+}
+
+model GeoDatasetPillar {
+  datasetId String @map("dataset_id")
+  pillarId  String @map("pillar_id")
+
+  dataset GeoDataset   @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  pillar  PolicyPillar @relation(fields: [pillarId], references: [id], onDelete: Cascade)
+
+  @@id([datasetId, pillarId])
+  @@index([pillarId])
+  @@map("geo_dataset_pillars")
+}
+
+model GeoDatasetRelease {
+  id            String    @id
+  datasetId     String    @map("dataset_id")
+  releaseLabel  String    @map("release_label")
+  vintage       String
+  releasedAt    DateTime? @map("released_at")
+  frozenAt      DateTime? @map("frozen_at")
+  contentSha256 String?   @map("content_sha256")
+  sourceUrl     String?   @map("source_url")
+  recordCount   Int       @default(0) @map("record_count")
+  isCurrent     Boolean   @default(true) @map("is_current")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  dataset      GeoDataset       @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  observations GeoObservation[]
+
+  @@unique([datasetId, releaseLabel])
+  @@map("geo_dataset_releases")
+}
+
+model GeoMetric {
+  id             String      @id
+  datasetId      String      @map("dataset_id")
+  code           String
+  label          String
+  unit           String?
+  measureType    MeasureType @map("measure_type")
+  higherIsWorse  Boolean?    @map("higher_is_worse")
+  interpretation String?
+  description    String?
+  isDefault      Boolean     @default(false) @map("is_default")
+  createdAt      DateTime    @default(now()) @map("created_at")
+
+  dataset      GeoDataset       @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  observations GeoObservation[]
+
+  @@unique([datasetId, code])
+  @@map("geo_metrics")
+}
+
+model GeoObservation {
+  id          String            @id @default(cuid())
+  releaseId   String            @map("release_id")
+  metricId    String            @map("metric_id")
+  geoUnitId   String            @map("geo_unit_id")
+  value       Float?
+  ciLow       Float?            @map("ci_low")
+  ciHigh      Float?            @map("ci_high")
+  numerator   Float?
+  denominator Float?
+  coverage    Float?
+  suppression SuppressionReason @default(NONE)
+  periodStart Int?              @map("period_start")
+  periodEnd   Int?              @map("period_end")
+  footnote    String?
+  createdAt   DateTime          @default(now()) @map("created_at")
+
+  release GeoDatasetRelease @relation(fields: [releaseId], references: [id], onDelete: Cascade)
+  metric  GeoMetric         @relation(fields: [metricId], references: [id], onDelete: Cascade)
+  geoUnit GeoUnit           @relation(fields: [geoUnitId], references: [id], onDelete: Cascade)
+
+  @@unique([releaseId, metricId, geoUnitId])
+  @@index([metricId, releaseId])
+  @@index([geoUnitId])
+  @@map("geo_observations")
+}
+
+model GeoCrosswalk {
+  id            String @id @default(cuid())
+  fromGeoUnitId String @map("from_geo_unit_id")
+  toGeoUnitId   String @map("to_geo_unit_id")
+  relationship  String // e.g. "contains", "overlaps", "serves"
+  weight        Float  @default(1.0)
+  vintage       String @default("2022")
+
+  fromGeoUnit GeoUnit @relation("CrosswalkFrom", fields: [fromGeoUnitId], references: [id], onDelete: Cascade)
+  toGeoUnit   GeoUnit @relation("CrosswalkTo", fields: [toGeoUnitId], references: [id], onDelete: Cascade)
+
+  @@unique([fromGeoUnitId, toGeoUnitId, relationship, vintage])
+  @@index([toGeoUnitId])
+  @@map("geo_crosswalks")
+}
+
+/// Editor-coded policy score per legal jurisdiction × pillar × domain.
+model PolicyCoding {
+  id             String   @id @default(cuid())
+  jurisdictionId String   @map("jurisdiction_id")
+  pillarId       String   @map("pillar_id")
+  domain         String
+  score          Int
+  label          String
+  rationale      String?
+  codedById      String?  @map("coded_by_id")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  jurisdiction Jurisdiction @relation(fields: [jurisdictionId], references: [id], onDelete: Cascade)
+  pillar       PolicyPillar @relation(fields: [pillarId], references: [id], onDelete: Cascade)
+  codedBy      User?        @relation(fields: [codedById], references: [id], onDelete: SetNull)
+
+  @@unique([jurisdictionId, pillarId, domain])
+  @@index([pillarId, domain])
+  @@map("policy_codings")
 }

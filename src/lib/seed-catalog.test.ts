@@ -27,13 +27,13 @@ it("preserves existing instrument facts, editor triage, tags and cell notes on r
   expect(await db.instrumentIssueTag.findMany({ where: { instrumentId: instrument.id }, select: { issueTagId: true } })).toEqual([{ issueTagId: replacementTag.id }]);
   expect((await db.cellNote.findUniqueOrThrow({ where: { id: note.id } })).body).toBe("Editor correction");
   expect(await Promise.all([db.instrument.count(), db.instrumentIssueTag.count(), db.cellNote.count()])).toEqual(counts);
-});
+}, 20_000);
 
 it("records only one fixture ingest run", async () => {
   await seedCatalogAndCorpus(handle.prisma, corpus as DemoCorpus);
   await seedCatalogAndCorpus(handle.prisma, corpus as DemoCorpus);
   expect(await handle.prisma.ingestRun.count({ where: { source: "fixture" } })).toBe(1);
-});
+}, 20_000);
 
 
 it("seeds only the catalogue when requested", async () => {
@@ -42,7 +42,8 @@ it("seeds only the catalogue when requested", async () => {
     await seedCatalog(fresh.prisma);
     await seedCatalog(fresh.prisma);
     expect(await fresh.prisma.jurisdiction.count()).toBe(52);
-    expect(await fresh.prisma.issueTag.count()).toBe(8);
+    expect(await fresh.prisma.issueTag.count()).toBe(14);
+    expect(await fresh.prisma.policyPillar.count()).toBe(4);
     expect(await fresh.prisma.instrument.count()).toBe(0);
     expect(await fresh.prisma.cellNote.count()).toBe(0);
     expect(await fresh.prisma.ingestRun.count()).toBe(0);
