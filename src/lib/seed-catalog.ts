@@ -57,8 +57,9 @@ export const JURISDICTIONS_CATALOG = [
 
 /**
  * Canonical policy pillars. Migration 20261203010000_multi_pillar_and_views
- * inserts the same rows (ON CONFLICT DO NOTHING); the migration drift test
- * fails if the two disagree.
+ * inserts the same rows (ON CONFLICT DO NOTHING) and
+ * 20261203040000_custom_datasets_and_ada_pillar flips `ada_504` on; the
+ * migration drift test fails if the two disagree.
  */
 export const POLICY_PILLARS_CATALOG = [
   {
@@ -99,7 +100,8 @@ export const POLICY_PILLARS_CATALOG = [
     description:
       "Americans with Disabilities Act (42 U.S.C. 12101 et seq.) and Section 504 of the Rehabilitation Act (29 U.S.C. 794).",
     sortOrder: 4,
-    enabled: false,
+    // Activated by migration 20261203040000_custom_datasets_and_ada_pillar.
+    enabled: true,
   },
 ] as const;
 
@@ -179,6 +181,81 @@ export const ISSUE_TAGS_CATALOG = [
     sortOrder: 8,
     description:
       "Mandatory reporting requirements and anti-retaliation protections.",
+  },
+  // ADA / §504 matrix rows (blueprint Track 5.1). Migration
+  // 20261203040000_custom_datasets_and_ada_pillar inserts the same rows; the
+  // sort-order range 101-108 is reserved for this pillar.
+  {
+    slug: "ada-coverage",
+    pillarId: "ada_504",
+    theme: "coverage",
+    label: "Who & what is covered",
+    sortOrder: 101,
+    description:
+      "Which impairments, programs and entities fall under the ADA and Section 504, including how disability is defined.",
+  },
+  {
+    slug: "ada-employment",
+    pillarId: "ada_504",
+    theme: "enforcement",
+    label: "Employment & reasonable accommodations",
+    sortOrder: 102,
+    description:
+      "Title I employment protections, reasonable accommodations and the undue-hardship defense (42 U.S.C. 12111 et seq.; 29 C.F.R. 1630).",
+  },
+  {
+    slug: "ada-education",
+    pillarId: "ada_504",
+    theme: "accessibility",
+    label: "K-12 & higher-ed §504 / IDEA",
+    sortOrder: 103,
+    description:
+      "Section 504 and IDEA duties for K-12 and higher education, including a free appropriate public education (34 C.F.R. 104, 34 C.F.R. 300).",
+  },
+  {
+    slug: "ada-digital",
+    pillarId: "ada_504",
+    theme: "accessibility",
+    label: "Digital & web accessibility (Title II/III)",
+    sortOrder: 104,
+    description:
+      "Web and digital accessibility duties for public entities and places of public accommodation (28 C.F.R. 35 and 36).",
+  },
+  {
+    slug: "ada-health",
+    pillarId: "ada_504",
+    theme: "accessibility",
+    label: "Healthcare access & §504 HHS rules",
+    sortOrder: 105,
+    description:
+      "Healthcare access, effective communication and the HHS Section 504 rule (45 C.F.R. 84).",
+  },
+  {
+    slug: "ada-built-env",
+    pillarId: "ada_504",
+    theme: "accessibility",
+    label: "Built environment & public accommodations",
+    sortOrder: 106,
+    description:
+      "Physical accessibility of government facilities and public accommodations (28 C.F.R. 35 and 36; ADA Accessibility Guidelines).",
+  },
+  {
+    slug: "ada-community-living",
+    pillarId: "ada_504",
+    theme: "accessibility",
+    label: "Olmstead & community integration",
+    sortOrder: 107,
+    description:
+      "The Olmstead integration mandate and community-based services in place of institutional settings.",
+  },
+  {
+    slug: "ada-enforcement",
+    pillarId: "ada_504",
+    theme: "enforcement",
+    label: "Enforcement, remedies & private right of action",
+    sortOrder: 108,
+    description:
+      "Agency enforcement, remedies and the private right of action for disability discrimination (42 U.S.C. 12101 et seq.; 29 U.S.C. 794a).",
   },
 ] as const;
 

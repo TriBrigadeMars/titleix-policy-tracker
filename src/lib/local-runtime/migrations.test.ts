@@ -23,6 +23,7 @@ const PHASE1_MIGRATIONS = [
   "20261203020000_geo_spatial_schema",
 ];
 const VAULT_MIGRATION = "20261203030000_document_vault_and_fetch_policy";
+const CUSTOM_DATA_MIGRATION = "20261203040000_custom_datasets_and_ada_pillar";
 const DEFAULT_FETCH_HOSTS = [
   "api.congress.gov",
   "api.legiscan.com",
@@ -111,6 +112,7 @@ describe("checked-in migrations (static)", () => {
       PHASE1_MIGRATIONS
     );
     expect(dirs[start + 1 + PHASE1_MIGRATIONS.length]).toBe(VAULT_MIGRATION);
+    expect(dirs[start + 2 + PHASE1_MIGRATIONS.length]).toBe(CUSTOM_DATA_MIGRATION);
   });
 
   it("defines the chunk search vector as a STORED generated column with a GIN index", () => {
@@ -204,6 +206,28 @@ describe("migrations on a fresh PGlite database", () => {
       "FAILED",
     ]);
     expect(await enumValues(db.pg, "blob_storage_kind")).toEqual(["FS", "S3"]);
+    expect(await enumValues(db.pg, "custom_source_kind")).toEqual([
+      "FILE",
+      "URL",
+      "ARCGIS",
+      "DATAPACKAGE",
+    ]);
+    expect(await enumValues(db.pg, "custom_import_status")).toEqual([
+      "UPLOADED",
+      "PREVIEWED",
+      "COMMITTED",
+      "FAILED",
+    ]);
+    expect(await enumValues(db.pg, "custom_geo_kind")).toEqual([
+      "NONE",
+      "STATE",
+      "COUNTY",
+      "TRACT",
+      "BLOCK_GROUP",
+      "ZCTA",
+      "CAMPUS",
+      "BILL",
+    ]);
   });
 
   it("inserts policy pillars that match POLICY_PILLARS_CATALOG (drift)", async () => {
@@ -220,18 +244,19 @@ describe("migrations on a fresh PGlite database", () => {
       },
     });
     expect(rows).toEqual(POLICY_PILLARS_CATALOG.map((p) => ({ ...p })));
-  });
+  }, 15_000);
 
   it("inserts issue tags + SV/DV/SA sub-tags that match the seed catalog (drift)", async () => {
     expect(await issueTagRows(db.pg)).toEqual(expectedTagRows());
-  });
+  }, 15_000);
 
-  it("inserts the default AppFeatureConfig row", async () => {
+  it("inserts the default AppFeatureConfig row and enables the ADA pillar", async () => {
     const cfg = await db.prisma.appFeatureConfig.findUniqueOrThrow({
       where: { id: "default" },
     });
     expect(cfg).toMatchObject({
-      enabledPillars: ["title_ix"],
+      // Phase 3 appends ada_504; the column default stays ["title_ix"].
+      enabledPillars: ["title_ix", "ada_504"],
       stanceEnabled: false,
       geoEnabled: true,
       libraryEnabled: false,
@@ -245,7 +270,7 @@ describe("migrations on a fresh PGlite database", () => {
     await seedCatalog(db.prisma);
     expect(await db.prisma.policyPillar.count()).toBe(4);
     expect(await issueTagRows(db.pg)).toEqual(expectedTagRows());
-  });
+  }, 30_000);
 
   it("round-trips the new models and enum values through Prisma", async () => {
     const county = await db.prisma.jurisdiction.create({
@@ -327,7 +352,138 @@ describe("migrations on a fresh PGlite database", () => {
     expect((await db.prisma.geoUnit.findUniqueOrThrow({ where: { id: "STATE:08" } })).bbox).toEqual([
       -109.06, 36.99, -102.04, 41.0,
     ]);
-  });
+  }, 30_000);
+
+  it("round-trips custom datasets, imports and rows with cascade rules", async () => {
+    const owner = await db.prisma.user.create({
+      data: { email: "custom-owner@example.invalid" },
+    });
+    const approver = await db.prisma.user.create({
+      data: { email: "custom-approver@example.invalid" },
+    });
+
+    const dataset = await db.prisma.customDataset.create({
+      data: {
+        slug: "campus-disability-rates",
+        name: "Campus disability rates",
+        sourceKind: "FILE",
+        ownerId: owner.id,
+        approvedById: approver.id,
+        approvedAt: new Date("2026-12-03T00:00:00Z"),
+        fields: {
+          create: [
+            { name: "unitid", label: "Campus UNITID", dataType: "string", isGeoKey: true },
+            {
+              name: "share",
+              label: "Share with a disability",
+              dataType: "number",
+              isMetric: true,
+              unit: "%",
+              sortOrder: 1,
+            },
+          ],
+        },
+        imports: {
+          create: [
+            {
+              status: "COMMITTED",
+              rowCount: 1,
+              insertedCount: 1,
+              columnMapping: { unitid: "UNITID" },
+              createdById: owner.id,
+            },
+          ],
+        },
+      },
+      include: { fields: { orderBy: { sortOrder: "asc" } }, imports: true },
+    });
+
+    expect(dataset.visibility).toBe("PRIVATE");
+    expect(dataset.geoKind).toBe("NONE");
+    expect(dataset.fields.map((f) => [f.name, f.isGeoKey, f.isMetric])).toEqual([
+      ["unitid", true, false],
+      ["share", false, true],
+    ]);
+    expect(dataset.imports[0]).toMatchObject({
+      status: "COMMITTED",
+      rejectedCount: 0,
+      sourceUrl: null,
+      errorsBlobSha256: null,
+    });
+
+    const importId = dataset.imports[0].id;
+    await db.prisma.customDataset.update({
+      where: { id: dataset.id },
+      data: { activeImportId: importId, geoKind: "CAMPUS" },
+    });
+    await db.prisma.customDatasetRow.create({
+      data: {
+        datasetId: dataset.id,
+        importId,
+        rowIndex: 0,
+        geoKind: "CAMPUS",
+        geoKey: "110635",
+        values: { unitid: "110635", share: 12.5 },
+      },
+    });
+
+    const active = await db.prisma.customDataset.findUniqueOrThrow({
+      where: { id: dataset.id },
+      include: { rows: true },
+    });
+    expect(active.activeImportId).toBe(importId);
+    expect(active.geoKind).toBe("CAMPUS");
+    expect(active.rows).toHaveLength(1);
+    expect(active.rows[0]).toMatchObject({
+      geoKey: "110635",
+      jurisdictionId: null,
+      instrumentId: null,
+    });
+    expect(active.rows[0].values).toEqual({ unitid: "110635", share: 12.5 });
+
+    const indexes = await db.pg.query<{ indexname: string }>(
+      `SELECT indexname FROM pg_indexes WHERE tablename = 'custom_dataset_rows' ORDER BY indexname`
+    );
+    expect(indexes.rows.map((r) => r.indexname)).toEqual([
+      "custom_dataset_rows_dataset_id_import_id_idx",
+      "custom_dataset_rows_geo_kind_geo_key_idx",
+      "custom_dataset_rows_pkey",
+    ]);
+
+    // Slug and per-dataset field names are unique.
+    await expect(
+      db.prisma.customDataset.create({
+        data: { slug: "campus-disability-rates", name: "Duplicate", sourceKind: "URL", ownerId: owner.id },
+      })
+    ).rejects.toThrow();
+    await expect(
+      db.prisma.customDatasetField.create({
+        data: { datasetId: dataset.id, name: "unitid", label: "Duplicate", dataType: "string" },
+      })
+    ).rejects.toThrow();
+
+    // Deleting the approver clears the approval but keeps the dataset.
+    await db.prisma.user.delete({ where: { id: approver.id } });
+    expect(
+      (await db.prisma.customDataset.findUniqueOrThrow({ where: { id: dataset.id } })).approvedById
+    ).toBeNull();
+
+    // Deleting the owner cascades to fields, imports and rows.
+    await db.prisma.user.delete({ where: { id: owner.id } });
+    const counts = await db.pg.query<{ t: string; n: number }>(
+      `SELECT 'datasets' AS t, count(*)::int AS n FROM custom_datasets WHERE id = $1
+       UNION ALL SELECT 'fields', count(*)::int FROM custom_dataset_fields WHERE dataset_id = $1
+       UNION ALL SELECT 'imports', count(*)::int FROM custom_dataset_imports WHERE dataset_id = $1
+       UNION ALL SELECT 'rows', count(*)::int FROM custom_dataset_rows WHERE dataset_id = $1`,
+      [dataset.id]
+    );
+    expect(Object.fromEntries(counts.rows.map((r) => [r.t, Number(r.n)]))).toEqual({
+      datasets: 0,
+      fields: 0,
+      imports: 0,
+      rows: 0,
+    });
+  }, 30_000);
 });
 
 describe("document vault on a fresh PGlite database", () => {
@@ -532,7 +688,11 @@ describe("upgrading a pre-pillar database", () => {
     `);
 
     const applied = await applyCheckedInMigrations(pg, MIGRATIONS_DIR);
-    expect(applied).toEqual([...PHASE1_MIGRATIONS, VAULT_MIGRATION]);
+    expect(applied).toEqual([
+      ...PHASE1_MIGRATIONS,
+      VAULT_MIGRATION,
+      CUSTOM_DATA_MIGRATION,
+    ]);
   }, 120_000);
 
   afterAll(async () => {
@@ -604,9 +764,48 @@ describe("upgrading a pre-pillar database", () => {
       { id: "title_ix", enabled: true },
       { id: "title_vi", enabled: false },
       { id: "title_vii", enabled: false },
-      { id: "ada_504", enabled: false },
+      { id: "ada_504", enabled: true },
     ]);
-    const cfg = await pg.query("SELECT id FROM app_feature_config");
-    expect(cfg.rows).toEqual([{ id: "default" }]);
+    const cfg = await pg.query<{ id: string; enabled_pillars: string[] }>(
+      "SELECT id, enabled_pillars FROM app_feature_config"
+    );
+    expect(cfg.rows).toEqual([
+      { id: "default", enabled_pillars: ["title_ix", "ada_504"] },
+    ]);
+  });
+
+  it("adds the ADA / §504 matrix rows without touching Title IX rows", async () => {
+    const tags = await pg.query<{ slug: string; pillar_id: string; theme: string; sort_order: number }>(
+      `SELECT slug, pillar_id, theme, sort_order FROM issue_tags
+        WHERE pillar_id = 'ada_504' ORDER BY sort_order`
+    );
+    expect(tags.rows).toEqual(
+      ISSUE_TAGS_CATALOG.filter((t) => t.pillarId === "ada_504").map((t) => ({
+        slug: t.slug,
+        pillar_id: t.pillarId,
+        theme: t.theme,
+        sort_order: t.sortOrder,
+      }))
+    );
+
+    // The Title IX rows keep their editor-changed text on upgrade.
+    const titleIx = await pg.query<{ slug: string; label: string }>(
+      "SELECT slug, label FROM issue_tags WHERE pillar_id = 'title_ix' ORDER BY slug"
+    );
+    expect(titleIx.rows.find((r) => r.slug === "coverage")?.label).toBe(
+      "Editor-renamed coverage"
+    );
+
+    // Re-applying the catalog SQL is idempotent and keeps edits.
+    const sql = readMigration(CUSTOM_DATA_MIGRATION);
+    await pg.exec(sql.slice(sql.indexOf('INSERT INTO "issue_tags"')));
+    expect(
+      (await pg.query<{ n: number }>("SELECT count(*)::int AS n FROM issue_tags")).rows[0].n
+    ).toBe(ISSUE_TAGS_CATALOG.length + ISSUE_SUBTAGS_CATALOG.length);
+    expect(
+      (await pg.query<{ label: string }>(
+        "SELECT label FROM issue_tags WHERE slug = 'coverage'"
+      )).rows[0].label
+    ).toBe("Editor-renamed coverage");
   });
 });

@@ -70,6 +70,8 @@ model User {
   archivedDocuments    ArchivedDocument[]
   documentCollections  DocumentCollection[]
   fetchHostPolicyEdits FetchHostPolicy[]
+  customDatasets       CustomDataset[]      @relation("CustomDatasetOwner")
+  approvedDatasets     CustomDataset[]      @relation("CustomDatasetApprover")
 
   @@map("users")
 }
@@ -814,6 +816,138 @@ model DocumentCollectionItem {
   @@index([documentId])
   @@index([versionId])
   @@map("document_collection_items")
+}
+
+// ── Custom user data piping ("Pipe In Data") ──────────────
+//
+// Owner-scoped datasets imported from CSV/TSV/JSON/GeoJSON/TopoJSON, a
+// Frictionless data package, or an ArcGIS FeatureServer URL. Tables are created
+// by migration 20261203040000_custom_datasets_and_ada_pillar; geography links
+// are plain text keys into GeoUnit/Jurisdiction/Instrument, so no PostGIS or
+// other extension is involved and everything runs on PGlite.
+
+enum CustomSourceKind {
+  FILE
+  URL
+  ARCGIS
+  DATAPACKAGE
+
+  @@map("custom_source_kind")
+}
+
+enum CustomImportStatus {
+  UPLOADED
+  PREVIEWED
+  COMMITTED
+  FAILED
+
+  @@map("custom_import_status")
+}
+
+enum CustomGeoKind {
+  NONE
+  STATE
+  COUNTY
+  TRACT
+  BLOCK_GROUP
+  ZCTA
+  CAMPUS
+  BILL
+
+  @@map("custom_geo_kind")
+}
+
+/// One user-supplied dataset. `activeImportId` is a plain column (no FK) so the
+/// dataset <-> import relation stays acyclic: committing an import swaps the
+/// pointer atomically and a failed attempt never changes what readers see.
+model CustomDataset {
+  id             String           @id @default(cuid())
+  slug           String           @unique
+  name           String
+  description    String?
+  visibility     DocVisibility    @default(PRIVATE)
+  sourceKind     CustomSourceKind @map("source_kind")
+  ownerId        String           @map("owner_id")
+  /// Latest COMMITTED CustomDatasetImport; kept as a plain column (no FK).
+  activeImportId String?          @map("active_import_id")
+  /// Required before a PRIVATE dataset can be published as PUBLIC.
+  approvedById   String?          @map("approved_by_id")
+  approvedAt     DateTime?        @map("approved_at")
+  geoKind        CustomGeoKind    @default(NONE) @map("geo_kind")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  owner      User                  @relation("CustomDatasetOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  approvedBy User?                 @relation("CustomDatasetApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  fields     CustomDatasetField[]
+  imports    CustomDatasetImport[]
+  rows       CustomDatasetRow[]
+
+  @@index([ownerId])
+  @@map("custom_datasets")
+}
+
+model CustomDatasetField {
+  id        String  @id @default(cuid())
+  datasetId String  @map("dataset_id")
+  name      String
+  label     String
+  /// One of "string" | "number" | "boolean" | "date" (validated at import).
+  dataType  String  @map("data_type")
+  isGeoKey  Boolean @default(false) @map("is_geo_key")
+  isMetric  Boolean @default(false) @map("is_metric")
+  unit      String?
+  sortOrder Int     @default(0) @map("sort_order")
+
+  dataset CustomDataset @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+
+  @@unique([datasetId, name])
+  @@map("custom_dataset_fields")
+}
+
+/// One upload/preview/commit attempt. Raw bytes and the generated errors CSV
+/// are content-addressed blobs, so a rejected import stays reproducible.
+model CustomDatasetImport {
+  id               String             @id @default(cuid())
+  datasetId        String             @map("dataset_id")
+  status           CustomImportStatus @default(UPLOADED)
+  rawBlobSha256    String?            @map("raw_blob_sha256")
+  errorsBlobSha256 String?            @map("errors_blob_sha256")
+  sourceUrl        String?            @map("source_url")
+  rowCount         Int                @default(0) @map("row_count")
+  insertedCount    Int                @default(0) @map("inserted_count")
+  rejectedCount    Int                @default(0) @map("rejected_count")
+  columnMapping    Json?              @map("column_mapping")
+  createdById      String?            @map("created_by_id")
+  createdAt        DateTime           @default(now()) @map("created_at")
+  committedAt      DateTime?          @map("committed_at")
+
+  dataset CustomDataset      @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  rows    CustomDatasetRow[]
+
+  @@map("custom_dataset_imports")
+}
+
+/// One imported row. `values` holds the column name -> value map; the geo
+/// columns carry the resolved key so a row can join GeoUnit or a bill.
+model CustomDatasetRow {
+  id             String        @id @default(cuid())
+  datasetId      String        @map("dataset_id")
+  importId       String        @map("import_id")
+  rowIndex       Int           @map("row_index")
+  geoKind        CustomGeoKind @default(NONE) @map("geo_kind")
+  geoKey         String?       @map("geo_key")
+  geoUnitId      String?       @map("geo_unit_id")
+  jurisdictionId String?       @map("jurisdiction_id")
+  instrumentId   String?       @map("instrument_id")
+  values         Json
+
+  dataset CustomDataset       @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  import  CustomDatasetImport @relation(fields: [importId], references: [id], onDelete: Cascade)
+
+  @@index([datasetId, importId])
+  @@index([geoKind, geoKey])
+  @@map("custom_dataset_rows")
 }
 
 // ── Upstream fetch policy & quotas ─────────────────────────

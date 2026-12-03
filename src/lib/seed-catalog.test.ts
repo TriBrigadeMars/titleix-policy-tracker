@@ -42,7 +42,7 @@ it("seeds only the catalogue when requested", async () => {
     await seedCatalog(fresh.prisma);
     await seedCatalog(fresh.prisma);
     expect(await fresh.prisma.jurisdiction.count()).toBe(52);
-    expect(await fresh.prisma.issueTag.count()).toBe(14);
+    expect(await fresh.prisma.issueTag.count()).toBe(22);
     expect(await fresh.prisma.policyPillar.count()).toBe(4);
     expect(await fresh.prisma.instrument.count()).toBe(0);
     expect(await fresh.prisma.cellNote.count()).toBe(0);
