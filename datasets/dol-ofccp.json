@@ -1,0 +1,78 @@
+{
+  "slug": "dol-ofccp",
+  "name": "DOL OFCCP compliance evaluations by state",
+  "sourceAgency": "U.S. Department of Labor, Office of Federal Contract Compliance Programs (OFCCP)",
+  "sourceUrl": "https://enforcedata.dol.gov/",
+  "license": "Public domain (U.S. federal government work); cite DOL enforcement data",
+  "redistributable": true,
+  "description": "State-level federal-contractor compliance-evaluation and equal-employment / pay-equity enforcement metrics aggregated from OFCCP closed compliance-evaluation records in DOL enforcement bulk data.",
+  "defaultScale": "STATE",
+  "pillars": [
+    "title_vii"
+  ],
+  "metrics": [
+    {
+      "code": "ofccp_evaluations_closed",
+      "label": "Compliance evaluations closed",
+      "unit": "evaluations",
+      "measureType": "ENFORCEMENT_PROCESS",
+      "higherIsWorse": null,
+      "interpretation": "Enforcement workload: OFCCP chooses which federal contractors to evaluate, so counts reflect scheduling and contractor presence in the state, not the prevalence of discrimination. Never rank states by it.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": "evaluations"
+    },
+    {
+      "code": "ofccp_evaluations_with_violations",
+      "label": "Closed evaluations with violations found",
+      "unit": "evaluations",
+      "measureType": "ENFORCEMENT_PROCESS",
+      "higherIsWorse": null,
+      "interpretation": "Enforcement workload: OFCCP chooses which federal contractors to evaluate, so counts reflect scheduling and contractor presence in the state, not the prevalence of discrimination. Never rank states by it.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "violation_found"
+    },
+    {
+      "code": "ofccp_compensation_violations",
+      "label": "Closed evaluations citing compensation (pay-equity) violations",
+      "unit": "evaluations",
+      "measureType": "ENFORCEMENT_PROCESS",
+      "higherIsWorse": null,
+      "interpretation": "Enforcement workload: OFCCP chooses which federal contractors to evaluate, so counts reflect scheduling and contractor presence in the state, not the prevalence of discrimination. Never rank states by it.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "violation_type"
+    },
+    {
+      "code": "ofccp_financial_remedies",
+      "label": "Financial remedies from closed evaluations",
+      "unit": "USD",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Administrative outcome total from closed OFCCP compliance evaluations. Driven by a few large settlements and by evaluation scheduling; not a harm measure. Never rank states by it. A state with any malformed or blank amount is stored as NULL, never a partial sum or 0.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "financial_remedy"
+    },
+    {
+      "code": "ofccp_class_members",
+      "label": "Class members receiving relief",
+      "unit": "people",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Administrative outcome total from closed OFCCP compliance evaluations. Driven by a few large settlements and by evaluation scheduling; not a harm measure. Never rank states by it. A state with any malformed or blank amount is stored as NULL, never a partial sum or 0.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "class_members"
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "Aggregated from one record per closed OFCCP compliance evaluation (CSV/TSV or JSON array), or downloaded through safeFetch from enforcedata.dol.gov / www.dol.gov only. Fiscal year comes from a fiscal-year column or the federal fiscal year of the closure date (October starts the next FY). Column names are defaults and can be overridden through `columns`; verify them against the live OFCCP data dictionary before scheduling runs. Records with an unknown state or year are dropped and counted; sums are NULL for a state when any contributing amount is blank or malformed.",
+  "release": {
+    "label": "latest",
+    "vintage": "latest",
+    "releasedAt": null
+  }
+}

@@ -1,0 +1,122 @@
+{
+  "slug": "eeoc-charges",
+  "name": "EEOC charge statistics by state (Title VII bases)",
+  "sourceAgency": "U.S. Equal Employment Opportunity Commission, Office of Enterprise Data and Analytics",
+  "sourceUrl": "https://www.eeoc.gov/data",
+  "license": "Public domain (U.S. federal government work); cite EEOC charge statistics",
+  "redistributable": true,
+  "description": "State-level counts of employment-discrimination charges received by the EEOC, by statutory basis (Title VII total, sex, sexual harassment, race, religion, retaliation, pregnancy and Pregnant Workers Fairness Act), from EEOC bulk charge-statistics tables.",
+  "defaultScale": "STATE",
+  "pillars": [
+    "title_vii"
+  ],
+  "metrics": [
+    {
+      "code": "charges_title_vii",
+      "label": "Charges alleging any Title VII basis",
+      "unit": "charges",
+      "measureType": "REPORTED_INCIDENT",
+      "higherIsWorse": null,
+      "interpretation": "Count of charges filed with the EEOC alleging this basis, not a measure of discrimination prevalence. Filing reflects awareness, access to the EEOC and FEPA work-sharing, and employer size as much as harm; never rank states by it. A charge alleging several bases counts once under each basis. Suppressed, blank and malformed cells are stored as NULL, never 0.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": "title vii"
+    },
+    {
+      "code": "charges_sex",
+      "label": "Charges alleging sex discrimination",
+      "unit": "charges",
+      "measureType": "REPORTED_INCIDENT",
+      "higherIsWorse": null,
+      "interpretation": "Count of charges filed with the EEOC alleging this basis, not a measure of discrimination prevalence. Filing reflects awareness, access to the EEOC and FEPA work-sharing, and employer size as much as harm; never rank states by it. A charge alleging several bases counts once under each basis. Suppressed, blank and malformed cells are stored as NULL, never 0.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "sex"
+    },
+    {
+      "code": "charges_sexual_harassment",
+      "label": "Charges alleging sexual harassment",
+      "unit": "charges",
+      "measureType": "REPORTED_INCIDENT",
+      "higherIsWorse": null,
+      "interpretation": "Count of charges filed with the EEOC alleging this basis, not a measure of discrimination prevalence. Filing reflects awareness, access to the EEOC and FEPA work-sharing, and employer size as much as harm; never rank states by it. A charge alleging several bases counts once under each basis. Suppressed, blank and malformed cells are stored as NULL, never 0.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "sexual harassment"
+    },
+    {
+      "code": "charges_race",
+      "label": "Charges alleging race discrimination",
+      "unit": "charges",
+      "measureType": "REPORTED_INCIDENT",
+      "higherIsWorse": null,
+      "interpretation": "Count of charges filed with the EEOC alleging this basis, not a measure of discrimination prevalence. Filing reflects awareness, access to the EEOC and FEPA work-sharing, and employer size as much as harm; never rank states by it. A charge alleging several bases counts once under each basis. Suppressed, blank and malformed cells are stored as NULL, never 0.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "race"
+    },
+    {
+      "code": "charges_religion",
+      "label": "Charges alleging religious discrimination",
+      "unit": "charges",
+      "measureType": "REPORTED_INCIDENT",
+      "higherIsWorse": null,
+      "interpretation": "Count of charges filed with the EEOC alleging this basis, not a measure of discrimination prevalence. Filing reflects awareness, access to the EEOC and FEPA work-sharing, and employer size as much as harm; never rank states by it. A charge alleging several bases counts once under each basis. Suppressed, blank and malformed cells are stored as NULL, never 0.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "religion"
+    },
+    {
+      "code": "charges_retaliation",
+      "label": "Charges alleging retaliation (all statutes)",
+      "unit": "charges",
+      "measureType": "REPORTED_INCIDENT",
+      "higherIsWorse": null,
+      "interpretation": "Count of charges filed with the EEOC alleging this basis, not a measure of discrimination prevalence. Filing reflects awareness, access to the EEOC and FEPA work-sharing, and employer size as much as harm; never rank states by it. A charge alleging several bases counts once under each basis. Suppressed, blank and malformed cells are stored as NULL, never 0.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "retaliation"
+    },
+    {
+      "code": "charges_pregnancy",
+      "label": "Charges alleging pregnancy discrimination",
+      "unit": "charges",
+      "measureType": "REPORTED_INCIDENT",
+      "higherIsWorse": null,
+      "interpretation": "Count of charges filed with the EEOC alleging this basis, not a measure of discrimination prevalence. Filing reflects awareness, access to the EEOC and FEPA work-sharing, and employer size as much as harm; never rank states by it. A charge alleging several bases counts once under each basis. Suppressed, blank and malformed cells are stored as NULL, never 0.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "pregnancy"
+    },
+    {
+      "code": "charges_pwfa",
+      "label": "Charges filed under the Pregnant Workers Fairness Act",
+      "unit": "charges",
+      "measureType": "REPORTED_INCIDENT",
+      "higherIsWorse": null,
+      "interpretation": "Count of charges filed with the EEOC alleging this basis, not a measure of discrimination prevalence. Filing reflects awareness, access to the EEOC and FEPA work-sharing, and employer size as much as harm; never rank states by it. A charge alleging several bases counts once under each basis. Suppressed, blank and malformed cells are stored as NULL, never 0.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "pwfa"
+    },
+    {
+      "code": "charges_total",
+      "label": "Total charges received (all statutes)",
+      "unit": "charges",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Total charge receipts across every statute the EEOC enforces; stored as the denominator context for basis counts. Charge volume reflects filing access, not harm. Never rank states by it.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "total charges"
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "Rows come from an EEOC state charge-statistics table (one row per state and fiscal year, one column per basis) supplied as CSV/TSV or a JSON array, or downloaded through safeFetch from www.eeoc.gov only. Each metric's sourceColumn is the default header (matched case-insensitively after trimming); column names, the state column and the fiscal-year column can be overridden through `columns` because EEOC table layouts change between releases. Verify headers against the live table before scheduling runs. Basis counts are not additive: one charge can allege several bases.",
+  "release": {
+    "label": "latest",
+    "vintage": "latest",
+    "releasedAt": null
+  }
+}

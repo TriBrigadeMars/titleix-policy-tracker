@@ -28,6 +28,7 @@ export const INCIDENT_SOURCE_SLUGS: ReadonlySet<string> = new Set([
   "clery-ipeds",
   "fbi-cde",
   "crdc-lea",
+  "eeoc-charges",
 ]);
 
 export function isIncidentLikeMetric(
@@ -113,10 +114,10 @@ export function mapSentinel(
     return { value: raw, suppression: "NONE" };
   }
   const s = raw.trim();
-  if (s in extra) return { value: null, suppression: extra[s] };
+  if (Object.hasOwn(extra, s)) return { value: null, suppression: extra[s] };
   const upper = s.toUpperCase();
-  if (s in STRING_SENTINELS) return { value: null, suppression: STRING_SENTINELS[s] };
-  if (upper in STRING_SENTINELS) return { value: null, suppression: STRING_SENTINELS[upper] };
+  if (Object.hasOwn(STRING_SENTINELS, s)) return { value: null, suppression: STRING_SENTINELS[s] };
+  if (Object.hasOwn(STRING_SENTINELS, upper)) return { value: null, suppression: STRING_SENTINELS[upper] };
   if (s === "") return { value: null, suppression: "NOT_REPORTED" };
   const cleaned = s.replace(/,/g, "").replace(/%$/, "");
   if (!/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(cleaned)) {

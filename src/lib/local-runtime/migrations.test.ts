@@ -24,6 +24,7 @@ const PHASE1_MIGRATIONS = [
 ];
 const VAULT_MIGRATION = "20261203030000_document_vault_and_fetch_policy";
 const CUSTOM_DATA_MIGRATION = "20261203040000_custom_datasets_and_ada_pillar";
+const TITLE_VI_VII_MIGRATION = "20261203050000_activate_title_vii_and_title_vi";
 const DEFAULT_FETCH_HOSTS = [
   "api.congress.gov",
   "api.legiscan.com",
@@ -113,6 +114,7 @@ describe("checked-in migrations (static)", () => {
     );
     expect(dirs[start + 1 + PHASE1_MIGRATIONS.length]).toBe(VAULT_MIGRATION);
     expect(dirs[start + 2 + PHASE1_MIGRATIONS.length]).toBe(CUSTOM_DATA_MIGRATION);
+    expect(dirs[start + 3 + PHASE1_MIGRATIONS.length]).toBe(TITLE_VI_VII_MIGRATION);
   });
 
   it("defines the chunk search vector as a STORED generated column with a GIN index", () => {
@@ -250,13 +252,14 @@ describe("migrations on a fresh PGlite database", () => {
     expect(await issueTagRows(db.pg)).toEqual(expectedTagRows());
   }, 15_000);
 
-  it("inserts the default AppFeatureConfig row and enables the ADA pillar", async () => {
+  it("inserts the default AppFeatureConfig row and enables the ADA, Title VI and Title VII pillars", async () => {
     const cfg = await db.prisma.appFeatureConfig.findUniqueOrThrow({
       where: { id: "default" },
     });
     expect(cfg).toMatchObject({
-      // Phase 3 appends ada_504; the column default stays ["title_ix"].
-      enabledPillars: ["title_ix", "ada_504"],
+      // Phase 3 appends ada_504 and Phase 4 appends title_vi, title_vii; the
+      // column default stays ["title_ix"].
+      enabledPillars: ["title_ix", "ada_504", "title_vi", "title_vii"],
       stanceEnabled: false,
       geoEnabled: true,
       libraryEnabled: false,
@@ -692,6 +695,7 @@ describe("upgrading a pre-pillar database", () => {
       ...PHASE1_MIGRATIONS,
       VAULT_MIGRATION,
       CUSTOM_DATA_MIGRATION,
+      TITLE_VI_VII_MIGRATION,
     ]);
   }, 120_000);
 
@@ -762,15 +766,15 @@ describe("upgrading a pre-pillar database", () => {
     );
     expect(pillars.rows).toEqual([
       { id: "title_ix", enabled: true },
-      { id: "title_vi", enabled: false },
-      { id: "title_vii", enabled: false },
+      { id: "title_vi", enabled: true },
+      { id: "title_vii", enabled: true },
       { id: "ada_504", enabled: true },
     ]);
     const cfg = await pg.query<{ id: string; enabled_pillars: string[] }>(
       "SELECT id, enabled_pillars FROM app_feature_config"
     );
     expect(cfg.rows).toEqual([
-      { id: "default", enabled_pillars: ["title_ix", "ada_504"] },
+      { id: "default", enabled_pillars: ["title_ix", "ada_504", "title_vi", "title_vii"] },
     ]);
   });
 
@@ -807,5 +811,38 @@ describe("upgrading a pre-pillar database", () => {
         "SELECT label FROM issue_tags WHERE slug = 'coverage'"
       )).rows[0].label
     ).toBe("Editor-renamed coverage");
+  });
+
+  it("adds the Title VI and Title VII matrix rows idempotently, keeping editor edits", async () => {
+    for (const pillarId of ["title_vi", "title_vii"] as const) {
+      const tags = await pg.query<{ slug: string; pillar_id: string; theme: string; sort_order: number }>(
+        `SELECT slug, pillar_id, theme, sort_order FROM issue_tags
+          WHERE pillar_id = $1 ORDER BY sort_order`,
+        [pillarId]
+      );
+      const expected = ISSUE_TAGS_CATALOG.filter((t) => t.pillarId === pillarId).map((t) => ({
+        slug: t.slug,
+        pillar_id: t.pillarId,
+        theme: t.theme,
+        sort_order: t.sortOrder,
+      }));
+      expect(expected).toHaveLength(8);
+      expect(tags.rows).toEqual(expected);
+    }
+
+    // Re-applying the whole migration is idempotent and keeps editor edits.
+    await pg.exec("UPDATE issue_tags SET label = 'Editor-renamed T7 pay' WHERE slug = 't7-pay'");
+    await pg.exec(readMigration(TITLE_VI_VII_MIGRATION));
+    expect(
+      (await pg.query<{ n: number }>("SELECT count(*)::int AS n FROM issue_tags")).rows[0].n
+    ).toBe(ISSUE_TAGS_CATALOG.length + ISSUE_SUBTAGS_CATALOG.length);
+    expect(
+      (await pg.query<{ label: string }>("SELECT label FROM issue_tags WHERE slug = 't7-pay'")).rows[0].label
+    ).toBe("Editor-renamed T7 pay");
+    expect(
+      (await pg.query<{ enabled_pillars: string[] }>(
+        "SELECT enabled_pillars FROM app_feature_config WHERE id = 'default'"
+      )).rows[0].enabled_pillars
+    ).toEqual(["title_ix", "ada_504", "title_vi", "title_vii"]);
   });
 });

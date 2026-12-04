@@ -60,6 +60,15 @@ export const FEDERAL_REGISTER_AGENCIES = [
 /**
  * CFR part (`"<title> CFR <part>"`) → pillars it governs. `45 CFR 92`
  * implements ACA §1557, which incorporates Title IX, Title VI and §504.
+ *
+ * Employment (Title VII pillar): EEOC's 29 CFR 1604–1608 (sex, religion,
+ * national origin, UGESP, affirmative action), 1620 (Equal Pay Act) and 1636
+ * (Pregnant Workers Fairness Act); OFCCP's 41 CFR chapter 60 parts for
+ * Executive Order 11246 contractors (60-1 obligations, 60-2 affirmative
+ * action programs, 60-3 UGESP, 60-20 sex discrimination, 60-30 rules of
+ * practice, 60-50 religion / national origin). 41 CFR 60-741 (Rehabilitation
+ * Act §503) is both employment and disability. Chapter 60 parts are
+ * hyphenated, so their cursor keys read `federalregister:cfr:41-60-1`.
  */
 export const FEDERAL_REGISTER_CFR_MAP: Readonly<Record<string, readonly PillarId[]>> = Object.freeze({
   "34 CFR 106": ["title_ix"],
@@ -74,6 +83,13 @@ export const FEDERAL_REGISTER_CFR_MAP: Readonly<Record<string, readonly PillarId
   "29 CFR 1608": ["title_vii"],
   "29 CFR 1620": ["title_vii"],
   "29 CFR 1636": ["title_vii"],
+  "41 CFR 60-1": ["title_vii"],
+  "41 CFR 60-2": ["title_vii"],
+  "41 CFR 60-3": ["title_vii"],
+  "41 CFR 60-20": ["title_vii"],
+  "41 CFR 60-30": ["title_vii"],
+  "41 CFR 60-50": ["title_vii"],
+  "41 CFR 60-741": ["title_vii", "ada_504"],
   "28 CFR 35": ["ada_504"],
   "28 CFR 36": ["ada_504"],
   "34 CFR 104": ["ada_504"],
@@ -91,6 +107,19 @@ export function cfrPartsForPillars(enabled: readonly PillarId[]): string[] {
   return Object.entries(FEDERAL_REGISTER_CFR_MAP)
     .filter(([, pillars]) => pillars.some((p) => enabled.includes(p)))
     .map(([key]) => key);
+}
+
+const CFR_MAP_KEY_RE = /^(\d+) CFR (\d+(-\d+)?)$/;
+
+/**
+ * Split a map key such as `41 CFR 60-741` into title / part. Returns `null`
+ * for anything that is not a numeric title and a numeric (optionally
+ * hyphenated) part, so a hostile or mistyped key never becomes a query param.
+ */
+export function parseCfrMapKey(key: string): { title: string; part: string } | null {
+  const match = CFR_MAP_KEY_RE.exec(key.trim());
+  if (!match) return null;
+  return { title: match[1], part: match[2] };
 }
 
 // ---------------------------------------------------------------------------
@@ -380,7 +409,9 @@ export function buildFederalRegisterQueries(
 ): FederalRegisterQuery[] {
   const queries: FederalRegisterQuery[] = [];
   for (const key of cfrPartsForPillars(enabled)) {
-    const [title, , part] = key.split(" ");
+    const parsed = parseCfrMapKey(key);
+    if (!parsed) throw new Error(`Malformed CFR map key "${key}"`);
+    const { title, part } = parsed;
     queries.push({
       key: `${FEDERAL_REGISTER_SOURCE}:cfr:${title}-${part}`,
       params: [

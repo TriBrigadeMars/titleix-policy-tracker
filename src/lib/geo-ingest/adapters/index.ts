@@ -11,3 +11,6 @@ export {
   OCR_PENDING_MANIFEST,
 } from "./ocr-pending";
 export { createFbiCdeAdapter, parseCdeRecords, FBI_CDE_MANIFEST } from "./fbi-cde";
+export { createEeocChargesAdapter, parseEeocRows, EEOC_CHARGES_MANIFEST } from "./eeoc-charges";
+export { createDolOfccpAdapter, parseOfccpRows, DOL_OFCCP_MANIFEST } from "./dol-ofccp";
+export { createCrtForwardAdapter, parseCrtForward, CRT_FORWARD_MANIFEST } from "./crt-forward";

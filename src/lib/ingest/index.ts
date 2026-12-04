@@ -329,3 +329,13 @@ export const federalRegisterAdapter: IngestAdapter = {
     return adapter.fetch(opts);
   },
 };
+
+export const courtListenerAdapter: IngestAdapter = {
+  name: "courtlistener",
+  async fetch(opts) {
+    const { courtListenerAdapter: adapter } = await import("./courtlistener");
+    return adapter.fetch(opts);
+  },
+};
+
+export { LITIGATION_REFERENCE_LINKS } from "./courtlistener";

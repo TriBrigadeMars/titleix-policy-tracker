@@ -4,10 +4,15 @@ import { auth } from "@/lib/auth";
 export const metadata: Metadata = {
   title: "Comparison Matrix",
 };
-import { Dashboard } from "@/components/dashboard";
+import { Dashboard, type CustomContextRow } from "@/components/dashboard";
 import { PublicReadOnlyNote } from "@/components/public-readonly-note";
 import { getFeatureConfig } from "@/lib/feature-config";
 import { getFilterIssueTags } from "@/lib/filter-tags";
+import {
+  customContextCells,
+  loadCustomOverlay,
+  overlayDroppedLabel,
+} from "@/lib/geo/custom-overlay";
 import {
   getCellNotesForComparison,
   getComparisonFilterSummary,
@@ -82,6 +87,30 @@ export default async function Home({
     stanceEnabled: config.stanceEnabled,
   });
   const dropped = [...resolved.dropped, ...parseDropped];
+
+  // Optional custom-data context row (`?l=user:<id>`): gated by
+  // `customImportsEnabled` and dataset visibility inside `loadCustomOverlay`.
+  let customContext: CustomContextRow | null = null;
+  if (viewState.l) {
+    const result = await loadCustomOverlay(viewState.l, viewer, {
+      customImportsEnabled: config.customImportsEnabled,
+    });
+    if (result.status === "ok") {
+      const { overlay } = result;
+      customContext = {
+        layer: overlay.layer,
+        datasetName: overlay.dataset.name,
+        fieldLabel: overlay.field.label,
+        unit: overlay.field.unit,
+        visibility: overlay.dataset.visibility,
+        cells: customContextCells(overlay, jurisdictions),
+      };
+    } else {
+      // Never carry an unusable layer into links (or leak that it exists).
+      delete viewState.l;
+      dropped.push(overlayDroppedLabel(result));
+    }
+  }
   const filtered = !isDefaultFilters(viewState);
   const filter = filtered ? viewStateToFilter(viewState, catalogTags) : undefined;
 
@@ -147,6 +176,7 @@ export default async function Home({
         currentViewId={resolved.viewId}
         dropped={dropped}
         filterSummary={filterSummary}
+        customContext={customContext}
         filterOptions={{
           enabledPillars: config.enabledPillarTokens,
           stanceEnabled: config.stanceEnabled,

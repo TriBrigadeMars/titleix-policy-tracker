@@ -55,7 +55,9 @@ import {
   instrumentViewSql,
   instrumentViewWhere,
   isEmptyViewFilter,
+  MAX_INSTRUMENT_LIST_FILTER_TOKENS,
   matrixIssueTags,
+  parseInstrumentListFilter,
   userListWhere,
 } from "./queries";
 import {
@@ -404,6 +406,80 @@ describe("instrumentViewWhere", () => {
         },
       ],
     });
+  });
+});
+
+describe("parseInstrumentListFilter", () => {
+  const parse = (q: string, opts?: { enabledPillars?: readonly string[] }) =>
+    parseInstrumentListFilter(new URLSearchParams(q), opts);
+
+  it("returns no filter when it / st / p are absent so the legacy WHERE is kept", () => {
+    expect(parse("jurisdictionIds=a,b")).toEqual({ ok: true, filter: null });
+    expect(parse("it=&st=,")).toEqual({ ok: true, filter: null });
+  });
+
+  it("parses ordinance and other types, statuses and pillar tokens", () => {
+    expect(parse("it=ordinance")).toEqual({ ok: true, filter: { types: ["ORDINANCE"], statuses: [] } });
+    expect(parse("it=Ordinance,regulation&it=ordinance&st=effective&p=vii&p=ix,vii")).toEqual({
+      ok: true,
+      filter: {
+        types: ["ORDINANCE", "REGULATION"],
+        statuses: ["EFFECTIVE"],
+        pillarIds: ["title_vii", "title_ix"],
+      },
+    });
+  });
+
+  it("rejects unknown values instead of widening the result", () => {
+    expect(parse("it=ordnance")).toEqual({ ok: false, error: 'Unknown it value "ordnance"' });
+    expect(parse("st=enacted").ok).toBe(false);
+    expect(parse("p=title_vii").ok).toBe(false);
+    const long = parse(`it=${"x".repeat(500)}`);
+    expect(long.ok).toBe(false);
+    if (!long.ok) expect(long.error.length).toBeLessThan(80);
+  });
+
+  it("rejects disabled pillars and ignores rv / triage query params", () => {
+    expect(parse("p=vii", { enabledPillars: ["ix"] })).toEqual({
+      ok: false,
+      error: 'Pillar "vii" is not enabled',
+    });
+    expect(parse("p=vii", { enabledPillars: ["ix", "vii"] }).ok).toBe(true);
+    expect(parse("p=vii,vii", { enabledPillars: ["ix", "vii"] })).toEqual({
+      ok: true,
+      filter: { types: [], statuses: [], pillarIds: ["title_vii"] },
+    });
+    expect(parse("rv=all&it=ordinance")).toEqual({
+      ok: true,
+      filter: { types: ["ORDINANCE"], statuses: [] },
+    });
+    expect(parse("st=unreviewed").ok).toBe(false);
+  });
+
+  it("rejects the implicit Title IX scope when that pillar is disabled", () => {
+    for (const query of ["", "it=ordinance"]) {
+      expect(parse(query, { enabledPillars: ["vii"] })).toEqual({
+        ok: false,
+        error: 'Pillar "ix" is not enabled',
+      });
+    }
+    expect(parse("p=vii", { enabledPillars: ["vii"] }).ok).toBe(true);
+    expect(parse("", { enabledPillars: ["ix", "vii"] })).toEqual({ ok: true, filter: null });
+  });
+
+  it("caps the number of filter tokens", () => {
+    const many = Array.from({ length: MAX_INSTRUMENT_LIST_FILTER_TOKENS + 1 }, () => "ordinance").join(",");
+    expect(parse(`it=${many}`).ok).toBe(false);
+  });
+
+  it("compiles an ordinance filter into the view WHERE", () => {
+    const parsed = parse("it=ordinance&p=vii");
+    if (!parsed.ok || !parsed.filter) throw new Error("expected a filter");
+    const where = instrumentViewWhere({ jurisdictionIds: ["county-1", "city-1"], ...parsed.filter });
+    expect(where.type).toEqual({ in: ["ORDINANCE"] });
+    expect(where.jurisdictionId).toEqual({ in: ["county-1", "city-1"] });
+    expect(JSON.stringify(where.AND)).toContain("title_vii");
+    expect(JSON.stringify(where.AND)).not.toContain("title_ix");
   });
 });
 

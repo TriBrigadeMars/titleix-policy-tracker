@@ -6,6 +6,7 @@ import {
   buildFederalRegisterQueries,
   buildFederalRegisterUrl,
   cfrPartsForPillars,
+  parseCfrMapKey,
   createFederalRegisterAdapter,
   createSafeFederalRegisterFetch,
   FEDERAL_REGISTER_AGENCIES,
@@ -160,13 +161,50 @@ describe("FEDERAL_REGISTER_CFR_MAP", () => {
     for (const key of ["28 CFR 35", "28 CFR 36", "34 CFR 104", "34 CFR 300", "45 CFR 84", "29 CFR 1630"]) {
       expect(FEDERAL_REGISTER_CFR_MAP[key]).toEqual(["ada_504"]);
     }
-    expect(Object.keys(FEDERAL_REGISTER_CFR_MAP)).toHaveLength(18);
+    for (const part of ["60-1", "60-2", "60-3", "60-20", "60-30", "60-50"]) {
+      expect(FEDERAL_REGISTER_CFR_MAP[`41 CFR ${part}`]).toEqual(["title_vii"]);
+    }
+    expect(FEDERAL_REGISTER_CFR_MAP["41 CFR 60-741"]).toEqual(["title_vii", "ada_504"]);
+    expect(Object.keys(FEDERAL_REGISTER_CFR_MAP)).toHaveLength(25);
   });
 
   it("selects only CFR parts for enabled pillars", () => {
     expect(cfrPartsForPillars(["title_ix"])).toEqual(["34 CFR 106", "45 CFR 86", "45 CFR 92"]);
-    expect(cfrPartsForPillars(["title_vii"])).toHaveLength(7);
+    expect(cfrPartsForPillars(["title_vii"])).toEqual([
+      "29 CFR 1604",
+      "29 CFR 1605",
+      "29 CFR 1606",
+      "29 CFR 1607",
+      "29 CFR 1608",
+      "29 CFR 1620",
+      "29 CFR 1636",
+      "41 CFR 60-1",
+      "41 CFR 60-2",
+      "41 CFR 60-3",
+      "41 CFR 60-20",
+      "41 CFR 60-30",
+      "41 CFR 60-50",
+      "41 CFR 60-741",
+    ]);
+    expect(cfrPartsForPillars(["title_vi"])).toEqual(["45 CFR 92", "34 CFR 100", "45 CFR 80"]);
+    expect(cfrPartsForPillars(["ada_504"])).toContain("41 CFR 60-741");
     expect(cfrPartsForPillars([])).toEqual([]);
+  });
+
+  it("only uses well-formed numeric CFR keys", () => {
+    for (const key of Object.keys(FEDERAL_REGISTER_CFR_MAP)) {
+      expect(key).toMatch(/^\d+ CFR \d+(-\d+)?$/);
+      expect(parseCfrMapKey(key)).not.toBeNull();
+    }
+  });
+
+  it("refuses malformed CFR keys instead of emitting query params", () => {
+    expect(parseCfrMapKey("41 CFR 60-1")).toEqual({ title: "41", part: "60-1" });
+    expect(parseCfrMapKey("41 CFR 60-741")).toEqual({ title: "41", part: "60-741" });
+    expect(parseCfrMapKey("34 CFR 106")).toEqual({ title: "34", part: "106" });
+    for (const key of ["", "__proto__", "41-60-1", "41 CFR", "CFR 60-1", "41 CFR 60-1-2", "41 CFR 60.1", "41  CFR  60-1"]) {
+      expect(parseCfrMapKey(key), key).toBeNull();
+    }
   });
 });
 
@@ -247,6 +285,34 @@ describe("mapFederalRegisterDocument", () => {
     const t7 = { ...eeocRule, cfr_references: [{ title: 29, part: "1604" }] };
     expect(mapFederalRegisterDocument(doc(t7), { now: NOW })).toBeNull();
     expect(mapFederalRegisterDocument(doc(t7), { now: NOW, enabledPillars: ["title_vii"] })?.pillars).toEqual(["title_vii"]);
+  });
+
+  it("tags OFCCP 41 CFR chapter 60 documents as Title VII (and 60-741 as ADA/504 too)", () => {
+    const ofccpRule = {
+      ...SECTION_1557_RULE,
+      title: "Contractor obligations",
+      abstract: null,
+      cfr_references: [{ title: 41, part: "60-1" }],
+    };
+    expect(mapFederalRegisterDocument(doc(ofccpRule), { now: NOW })).toBeNull();
+    const t7 = mapFederalRegisterDocument(doc(ofccpRule), { now: NOW, enabledPillars: ["title_vii"] });
+    expect(t7?.pillars).toEqual(["title_vii"]);
+    expect(t7?.cfrParts).toEqual(["41 CFR 60-1"]);
+
+    const sec503 = { ...ofccpRule, cfr_references: [{ title: "41", part: "60-741" }, { title: 41, part: "60-300" }] };
+    const row = mapFederalRegisterDocument(doc(sec503), { now: NOW, enabledPillars: ["title_vii", "ada_504"] });
+    expect(row?.pillars).toEqual(["title_vii", "ada_504"]);
+    // 60-300 (VEVRAA) is not a tracked pillar, so it is not recorded.
+    expect(row?.cfrParts).toEqual(["41 CFR 60-741"]);
+  });
+
+  it("tags EEOC Equal Pay Act and PWFA parts as Title VII", () => {
+    for (const part of ["1620", "1636"]) {
+      const rule = { ...SECTION_1557_RULE, title: "Rule", abstract: null, cfr_references: [{ title: 29, part }] };
+      const row = mapFederalRegisterDocument(doc(rule), { now: NOW, enabledPillars: ["title_vii"] });
+      expect(row?.pillars).toEqual(["title_vii"]);
+      expect(row?.cfrParts).toEqual([`29 CFR ${part}`]);
+    }
   });
 
   it("maps a proposed rule with a UTC comment deadline", () => {
@@ -389,6 +455,51 @@ describe("queries and URLs", () => {
     expect(buildFederalRegisterQueries(["title_ix"], { agencies: [], includePresidential: false })).toHaveLength(3);
   });
 
+  it("builds Title VII sweeps for every EEOC and OFCCP part with clean cursor keys", () => {
+    const queries = buildFederalRegisterQueries(["title_vii"], { agencies: [], includePresidential: false });
+    expect(queries.map((q) => q.key)).toEqual([
+      "federalregister:cfr:29-1604",
+      "federalregister:cfr:29-1605",
+      "federalregister:cfr:29-1606",
+      "federalregister:cfr:29-1607",
+      "federalregister:cfr:29-1608",
+      "federalregister:cfr:29-1620",
+      "federalregister:cfr:29-1636",
+      "federalregister:cfr:41-60-1",
+      "federalregister:cfr:41-60-2",
+      "federalregister:cfr:41-60-3",
+      "federalregister:cfr:41-60-20",
+      "federalregister:cfr:41-60-30",
+      "federalregister:cfr:41-60-50",
+      "federalregister:cfr:41-60-741",
+    ]);
+    expect(new Set(queries.map((q) => q.key)).size).toBe(queries.length);
+    for (const q of queries) expect(q.trustQuery).toEqual(["title_vii"]);
+    // 60-741 trusts ADA/504 only when that pillar is enabled.
+    const both = buildFederalRegisterQueries(["title_vii", "ada_504"], { agencies: [], includePresidential: false });
+    expect(both.find((q) => q.key === "federalregister:cfr:41-60-741")?.trustQuery).toEqual(["title_vii", "ada_504"]);
+
+    const ofccp = queries.find((q) => q.key === "federalregister:cfr:41-60-1")!;
+    const url = new URL(buildFederalRegisterUrl(ofccp, 1, 100));
+    expect(url.searchParams.get("conditions[cfr][title]")).toBe("41");
+    expect(url.searchParams.get("conditions[cfr][part]")).toBe("60-1");
+    const raw = buildFederalRegisterUrl(ofccp, 1, 100);
+    expect(raw).toContain("conditions%5Bcfr%5D%5Btitle%5D=41");
+    expect(raw).toContain("conditions%5Bcfr%5D%5Bpart%5D=60-1");
+    const sec503 = queries.find((q) => q.key === "federalregister:cfr:41-60-741")!;
+    expect(buildFederalRegisterUrl(sec503, 1, 100)).toContain("conditions%5Bcfr%5D%5Bpart%5D=60-741");
+  });
+
+  it("builds Title VI sweeps for 34 CFR 100, 45 CFR 80 and 45 CFR 92", () => {
+    const keys = buildFederalRegisterQueries(["title_vi"], { agencies: [], includePresidential: false }).map((q) => q.key);
+    expect(keys).toEqual(["federalregister:cfr:45-92", "federalregister:cfr:34-100", "federalregister:cfr:45-80"]);
+  });
+
+  it("keeps the EEOC and OFCCP agencies in the agency sweep", () => {
+    expect(FEDERAL_REGISTER_AGENCIES).toContain("equal-employment-opportunity-commission");
+    expect(FEDERAL_REGISTER_AGENCIES).toContain("federal-contract-compliance-programs-office");
+  });
+
   it("encodes conditions, fields, order and paging", () => {
     const [cfr] = buildFederalRegisterQueries(["title_ix"]);
     const url = new URL(buildFederalRegisterUrl(cfr, 2, 50, "2026-11-01"));
@@ -423,6 +534,27 @@ function routedFetch(routes: Record<string, unknown>) {
 
 describe("scanFederalRegister", () => {
   const onlyCfr = { agencies: [] as string[], includePresidential: false, now: NOW };
+
+  it("sweeps OFCCP chapter 60 parts and trusts the query for sparse documents", async () => {
+    const sparse = {
+      ...SECTION_1557_RULE,
+      document_number: "2026-41601",
+      title: "Technical amendments",
+      abstract: null,
+      cfr_references: [],
+    };
+    const { fetchJson, calls } = routedFetch({ "cfr:41-60-1#1": page([sparse]) });
+    const result = await scanFederalRegister(fetchJson, { ...onlyCfr, enabledPillars: ["title_vii"] });
+    expect(calls).toContain("cfr:41-60-1#1");
+    expect(calls).toContain("cfr:41-60-741#1");
+    expect(calls.filter((c) => c.startsWith("cfr:29-"))).toHaveLength(7);
+    expect(result.rows.map((r) => [r.sourceId, r.pillars])).toEqual([["2026-41601", ["title_vii"]]]);
+    expect(result.queries.find((q) => q.key === "federalregister:cfr:41-60-1")).toMatchObject({
+      pages: 1,
+      stopReason: "exhausted",
+    });
+    expect(result.stopReason).toBe("exhausted");
+  });
 
   it("pages each query to total_pages and reports exhausted", async () => {
     const { fetchJson, calls } = routedFetch({
@@ -506,6 +638,30 @@ describe("scanFederalRegister", () => {
     expect(result.rows).toHaveLength(1);
     expect(result.rows[0].pillars).toEqual(["title_ix", "title_vi", "ada_504"]);
     expect(result.rows[0].cfrParts).toEqual(["45 CFR 86", "45 CFR 92"]);
+  });
+
+  it("dedupes a multi-CFR Title VII / ADA document across part sweeps", async () => {
+    const both = {
+      ...SECTION_1557_RULE,
+      document_number: "2026-41741",
+      title: "Section 503 contractor obligations",
+      abstract: null,
+      cfr_references: [
+        { title: 41, part: "60-741" },
+        { title: 29, part: "1630" },
+      ],
+    };
+    const { fetchJson } = routedFetch({
+      "cfr:41-60-741#1": page([both]),
+      "cfr:29-1630#1": page([both]),
+    });
+    const result = await scanFederalRegister(fetchJson, {
+      ...onlyCfr,
+      enabledPillars: ["title_vii", "ada_504"],
+    });
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0].pillars).toEqual(["title_vii", "ada_504"]);
+    expect(result.rows[0].cfrParts).toEqual(["41 CFR 60-741", "29 CFR 1630"]);
   });
 
   it("backfills sparse fields from a richer copy found by a later sweep", async () => {

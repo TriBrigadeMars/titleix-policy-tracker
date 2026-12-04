@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ISSUE_TAGS_CATALOG } from "../seed-catalog";
 import {
   ADA_TAG_RULES,
   ADA_TAG_SLUGS,
@@ -13,8 +14,16 @@ import {
   STRONG_SCORE,
   suggestAdaTagSlugs,
   suggestPillarTagSlugs,
+  suggestTitleViiTagSlugs,
+  suggestTitleViTagSlugs,
+  TITLE_VI_TAG_RULES,
+  TITLE_VI_TAG_SLUGS,
+  TITLE_VII_TAG_RULES,
+  TITLE_VII_TAG_SLUGS,
   type AdaTagSlug,
   type PillarId,
+  type TitleViiTagSlug,
+  type TitleViTagSlug,
 } from "./pillar-rules";
 
 const ALL: PillarId[] = [...PILLAR_IDS];
@@ -66,6 +75,7 @@ describe("hasWordBoundedTerm", () => {
     expect(hasWordBoundedTerm("metadata", "ada")).toBe(false);
     expect(hasWordBoundedTerm("adapted", "ada")).toBe(false);
     expect(hasWordBoundedTerm("deidentified data", "dei")).toBe(false);
+    expect(hasWordBoundedTerm("de identified records", "dei")).toBe(false);
     expect(hasWordBoundedTerm("anything", "")).toBe(false);
   });
 });
@@ -141,12 +151,23 @@ describe("matchPillars", () => {
       ["45 CFR 80 compliance", null],
       ["45 CFR § 92.1", null],
       ["Section 1557 nondiscrimination", null],
+      ["Sec. 1557 nondiscrimination", null],
+      ["§ 1557 nondiscrimination", null],
+      ["§1557 health programs", null],
+      ["§§ 1557 ACA rule", null],
       ["Discrimination based on race, color, or national origin", null],
       ["Language access for limited English proficiency families", null],
       ["Bans critical race theory", null],
       ["Title VI of the Civil Rights Act of 1964", null],
       ["Ends DEI offices at public universities", null],
       ["Disparate impact in school discipline", null],
+      ["Implements 42 U.S.C. 18116", null],
+      ["Students for Fair Admissions compliance", null],
+      ["Services for English language learners", null],
+      ["Interpreters for limited English proficient patients", null],
+      ["Antisemitism on college campuses", null],
+      ["National origin discrimination by recipients of federal financial assistance", null],
+      ["Racial harassment in public schools", null],
     ] satisfies [string, string | null][])("matches %s", (title, summary) => {
       expect(ids(title, summary, ["title_vi"])).toEqual(["title_vi"]);
     });
@@ -159,6 +180,14 @@ describe("matchPillars", () => {
       ["DEI offices at state agencies", null],
       ["Deidentified student records", null],
       ["Disparate impact in lending", null],
+      ["De-identified student data", null],
+      ["Title VII employment discrimination", null],
+      ["National origin discrimination by employers", null],
+      ["Antisemitism resolution", null],
+      ["Canada and Nevada trade", null],
+      ["42 U.S.C. 2000e-2", null],
+      ["42 U.S.C. 2000dd housing", null],
+      ["45 CFR 920 unrelated part", null],
     ] satisfies [string, string | null][])("does not match %s", (title, summary) => {
       expect(ids(title, summary, ["title_vi"])).toEqual([]);
     });
@@ -178,6 +207,20 @@ describe("matchPillars", () => {
       ["Workplace harassment training", null],
       ["Retaliation against employees", null],
       ["DEI in hiring", null],
+      ["29 C.F.R. Part 1605 religion guidelines", null],
+      ["29 CFR 1606 national origin", null],
+      ["29 C.F.R. 1607 selection procedures", null],
+      ["29 CFR 1608 affirmative action", null],
+      ["29 C.F.R. Part 1620 equal pay rule", null],
+      ["42 U.S.C. § 2000gg-1 accommodations", null],
+      ["Break time under 29 U.S.C. 218d", null],
+      ["PUMP Act lactation breaks", null],
+      ["Pregnancy Discrimination Act amendments", null],
+      ["Equal Pay Act enforcement", null],
+      ["Hostile work environment standard", null],
+      ["Religious accommodation for employees", null],
+      ["Lactation space for employees", null],
+      ["Gender pay gap among employers", null],
     ] satisfies [string, string | null][])("matches %s", (title, summary) => {
       expect(ids(title, summary, ["title_vii"])).toEqual(["title_vii"]);
     });
@@ -188,6 +231,16 @@ describe("matchPillars", () => {
       ["Harassment of election officials", null],
       ["Title VIII nurse workforce", null],
       ["eeocs", null],
+      ["Deidentified employment records", null],
+      ["De-identified data from employers", null],
+      ["Pregnancy resource centers", null],
+      ["Religious accommodation in prisons", null],
+      ["42 U.S.C. 2000d", null],
+      ["29 U.S.C. 206 minimum wage", null],
+      ["29 CFR 1610 FOIA", null],
+      ["42 U.S.C. 2000ee commission", null],
+      ["29 CFR 16040 leftover part", null],
+      ["Title VIII of the Civil Rights Act fair housing", null],
     ] satisfies [string, string | null][])("does not match %s", (title, summary) => {
       expect(ids(title, summary, ["title_vii"])).toEqual([]);
     });
@@ -227,6 +280,8 @@ describe("matchPillars", () => {
       ["Independent living services for people with disabilities", null],
       ["Olmstead decision implementation", null],
       ["Subminimum wage phase-out under 29 U.S.C. 794", null],
+      ["Sec. 504 plans for disability", null],
+      ["Sec. 508 compliance for federal websites", null],
     ] satisfies [string, string | null][])("matches %s", (title, summary) => {
       expect(ids(title, summary, ["ada_504"])).toEqual(["ada_504"]);
     });
@@ -299,6 +354,101 @@ describe("matchPillars", () => {
     ).toEqual(["title_ix", "title_vii", "ada_504"]);
   });
 
+  it("never reads Title VII or Title VIII as Title VI", () => {
+    const vii = matchPillars("Title VII of the Civil Rights Act", null, ALL);
+    expect(vii.map((m) => m.pillarId)).toEqual(["title_vii"]);
+    expect(vii[0]?.terms).toEqual(["title vii"]);
+    expect(ids("Title VIII of the Civil Rights Act fair housing")).toEqual([]);
+  });
+
+  it("never reads deidentified as DEI or Canada / Nevada as ADA across pillars", () => {
+    expect(
+      ids(
+        "Deidentified and de-identified records from Canada and Nevada",
+        "Shared by schools, students, employers and employees"
+      )
+    ).toEqual([]);
+  });
+
+  it("matches 45 C.F.R. Part 92 (ACA §1557) to Title IX, Title VI and ADA / §504", () => {
+    expect(ids("Revises 45 C.F.R. Part 92 nondiscrimination in health programs")).toEqual([
+      "title_ix",
+      "title_vi",
+      "ada_504",
+    ]);
+    expect(ids("Amends 42 U.S.C. § 18116")).toEqual(["title_ix", "title_vi", "ada_504"]);
+    for (const pillar of ["title_ix", "title_vi", "ada_504"] as const) {
+      expect(only(pillar, "45 CFR 92.101")?.score).toBe(CITATION_SCORE);
+    }
+    expect(ids("45 CFR 920 unrelated part")).toEqual([]);
+  });
+
+  it("scores a bare §1557 phrase for every pillar that claims §1557", () => {
+    // §1557 bars discrimination by race, sex and disability, so a bill that
+    // names the section without citing 42 U.S.C. 18116 must reach all three
+    // pillars that list the ACA rule, not Title VI alone.
+    expect(ids("Repeals § 1557 of the Affordable Care Act")).toEqual([
+      "title_ix",
+      "title_vi",
+      "ada_504",
+    ]);
+    expect(ids("Repeals §1557", null, ["title_ix"])).toEqual(["title_ix"]);
+    expect(ids("Repeals §1557", null, ["ada_504"])).toEqual(["ada_504"]);
+  });
+
+  it("keeps HEA Title VI and PHSA Title VII out of each other's pillars", () => {
+    expect(
+      ids("Title VI of the Higher Education Act international education programs")
+    ).toEqual([]);
+    expect(
+      ids("Title VII health professions training under the Public Health Service Act")
+    ).toEqual([]);
+  });
+
+  it("still suppresses HEA Title VI and PHSA Title VII when other unrelated terms are present", () => {
+    expect(
+      ids(
+        "Title VI of the Higher Education Act international education",
+        "Updates employee handbooks and hospital funding formulas"
+      )
+    ).toEqual([]);
+    expect(
+      ids(
+        "Title VII health professions under the Public Health Service Act",
+        "Mentions students, campuses and hospital funding"
+      )
+    ).toEqual([]);
+    expect(
+      ids(
+        "Title VI of the Higher Education Act and Title VI of the Civil Rights Act",
+        "Language access for limited English proficiency families"
+      )
+    ).toEqual(["title_vi"]);
+    expect(
+      ids(
+        "Title VII health professions under the Public Health Service Act",
+        "Title VII of the Civil Rights Act and EEOC charges"
+      )
+    ).toEqual(["title_vii"]);
+  });
+
+  it("does not let neighboring citations leak across Title VI / Title VII", () => {
+    expect(ids("Amends 42 U.S.C. 2000ee", null, ["title_vii"])).toEqual([]);
+    expect(ids("Amends 42 U.S.C. 2000dd", null, ["title_vi"])).toEqual([]);
+    expect(ids("29 C.F.R. 16040", null, ["title_vii"])).toEqual([]);
+    expect(ids("45 C.F.R. 920", null, ["title_vi"])).toEqual([]);
+    expect(ids("42 U.S.C. 2000e-2", null, ["title_vi"])).toEqual([]);
+    expect(ids("42 U.S.C. 2000d-1", null, ["title_vii"])).toEqual([]);
+  });
+
+  it("returns nothing for whitespace and stays linear on long non-candidate text", () => {
+    expect(ids("   \n\t  ")).toEqual([]);
+    expect(ids("x".repeat(20_000), "y".repeat(20_000))).toEqual([]);
+    expect(
+      ids(`${"the ".repeat(8_000)}42 U.S.C. § 2000d-1 enforcement`, null, ["title_vi"])
+    ).toEqual(["title_vi"]);
+  });
+
   it("normalizes punctuation before citation matching", () => {
     expect(normalizeCandidateText("34 C.F.R. § 106.45(b)")).toBe("34 c f r 106 45 b");
   });
@@ -306,11 +456,15 @@ describe("matchPillars", () => {
   describe("compact citations and digit boundaries", () => {
     it.each([
       ["title_ix", "20USC1681"],
+      ["title_ix", "20USC§1681"],
       ["title_ix", "20USC1688"],
       ["title_ix", "34CFR106"],
       ["title_vi", "42USC2000d"],
+      ["title_vi", "42USC§2000d"],
       ["ada_504", "29USC794"],
+      ["ada_504", "29USC§794d"],
       ["ada_504", "42USC12132"],
+      ["title_vii", "42USC§2000e"],
     ] satisfies [PillarId, string][])("matches compact %s for %s", (pillar, title) => {
       expect(ids(title, null, [pillar])).toEqual([pillar]);
     });
@@ -361,6 +515,8 @@ describe("ADA tag suggestions", () => {
     ["ada-built-env", "28 C.F.R. Part 35 curb ramps"],
     ["ada-community-living", "Olmstead decision and home and community based services"],
     ["ada-enforcement", "Department of Justice civil penalties for disability discrimination"],
+    ["ada-coverage", "Amends Sec. 504 of the Rehabilitation Act"],
+    ["ada-digital", "Sec. 508 compliance for federal websites"],
   ] satisfies [AdaTagSlug, string][])("suggests %s for %s", (slug, text) => {
     const tags = suggestAdaTagSlugs(text);
     expect(tags).toContain(slug);
@@ -404,5 +560,155 @@ describe("ADA tag suggestions", () => {
     expect(tags.every((slug) => slug.startsWith("ada-"))).toBe(true);
     expect(suggestAdaTagSlugs("Title VII employment discrimination and equal pay")).toEqual([]);
     expect(suggestPillarTagSlugs("title_vii", "Reasonable accommodation under the ADA")).toEqual([]);
+  });
+});
+
+describe("Title VII tag suggestions", () => {
+  it("lists the eight Title VII matrix rows in catalog order", () => {
+    expect([...TITLE_VII_TAG_SLUGS]).toEqual([
+      "t7-coverage",
+      "t7-harassment",
+      "t7-retaliation",
+      "t7-pay",
+      "t7-pregnancy",
+      "t7-dei-hiring",
+      "t7-religion",
+      "t7-enforcement",
+    ]);
+    expect(TITLE_VII_TAG_RULES.map((rule) => rule.slug)).toEqual([...TITLE_VII_TAG_SLUGS]);
+    const catalog = ISSUE_TAGS_CATALOG.filter((tag) => tag.pillarId === "title_vii")
+      .slice()
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((tag) => tag.slug);
+    expect([...TITLE_VII_TAG_SLUGS]).toEqual(catalog);
+    expect(new Set(TITLE_VII_TAG_SLUGS).size).toBe(8);
+  });
+
+  it.each([
+    ["t7-coverage", "Amends 42 U.S.C. 2000e-2 to cover sexual orientation and gender identity"],
+    ["t7-coverage", "Title VII of the Civil Rights Act covers employers with 15 or more employees"],
+    ["t7-harassment", "Hostile work environment and quid pro quo standards for employers"],
+    ["t7-harassment", "29 C.F.R. 1604.11 guidance"],
+    ["t7-retaliation", "Retaliation against employees who engage in protected activity"],
+    ["t7-retaliation", "Amends 42 U.S.C. 2000e-3(a)"],
+    ["t7-pay", "Pay transparency and salary ranges in job postings"],
+    ["t7-pay", "Equal pay under 29 U.S.C. 206(d) and 29 C.F.R. Part 1620"],
+    ["t7-pregnancy", "Pregnant Workers Fairness Act accommodations"],
+    ["t7-pregnancy", "PUMP Act lactation breaks for nursing mothers at work"],
+    ["t7-pregnancy", "Break time under 29 U.S.C. 218d"],
+    ["t7-pregnancy", "Implements 42 U.S.C. 2000gg-1"],
+    ["t7-dei-hiring", "DEI programs and affirmative action in hiring"],
+    ["t7-dei-hiring", "29 C.F.R. Part 1607 selection procedures"],
+    ["t7-religion", "Religious accommodation for employees and the ministerial exception"],
+    ["t7-religion", "29 C.F.R. Part 1605 religion guidelines"],
+    ["t7-enforcement", "EEOC charge of discrimination and right to sue"],
+    ["t7-enforcement", "Amends 42 U.S.C. 2000e-5 remedies"],
+  ] satisfies [TitleViiTagSlug, string][])("suggests %s for %s", (slug, text) => {
+    const tags = suggestTitleViiTagSlugs(text);
+    expect(tags).toContain(slug);
+    expect(tags).toEqual(TITLE_VII_TAG_SLUGS.filter((candidate) => tags.includes(candidate)));
+    expect(suggestPillarTagSlugs("title_vii", text)).toEqual(tags);
+  });
+
+  it("does not over-tag a narrow bill", () => {
+    expect(suggestTitleViiTagSlugs("PUMP Act lactation breaks")).toEqual(["t7-pregnancy"]);
+    expect(suggestTitleViiTagSlugs("Pay transparency in job postings")).toEqual(["t7-pay"]);
+  });
+
+  it.each([
+    "",
+    "Title VII health professions training under the Public Health Service Act",
+    "Religion in public schools",
+    "Pregnancy resource centers",
+    "Attorney general election oversight",
+    "Deidentified employment records",
+    "Title VI of the Civil Rights Act in schools",
+  ])("returns no Title VII tags for non-candidate text: %s", (text) => {
+    expect(suggestTitleViiTagSlugs(text)).toEqual([]);
+  });
+
+  it("returns only t7-* slugs, without duplicates", () => {
+    const tags = suggestTitleViiTagSlugs(
+      "Title VII of the Civil Rights Act: harassment, retaliation, equal pay, " +
+        "pregnancy, DEI hiring, religious accommodation and EEOC enforcement for employers"
+    );
+    expect(tags).toEqual([...TITLE_VII_TAG_SLUGS]);
+    expect(new Set(tags).size).toBe(tags.length);
+  });
+});
+
+describe("Title VI tag suggestions", () => {
+  it("lists the eight Title VI matrix rows in catalog order", () => {
+    expect([...TITLE_VI_TAG_SLUGS]).toEqual([
+      "t6-coverage",
+      "t6-admissions",
+      "t6-curriculum-dei",
+      "t6-harassment",
+      "t6-discipline",
+      "t6-language-access",
+      "t6-health-1557",
+      "t6-enforcement",
+    ]);
+    expect(TITLE_VI_TAG_RULES.map((rule) => rule.slug)).toEqual([...TITLE_VI_TAG_SLUGS]);
+    const catalog = ISSUE_TAGS_CATALOG.filter((tag) => tag.pillarId === "title_vi")
+      .slice()
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((tag) => tag.slug);
+    expect([...TITLE_VI_TAG_SLUGS]).toEqual(catalog);
+    expect(new Set(TITLE_VI_TAG_SLUGS).size).toBe(8);
+  });
+
+  it.each([
+    ["t6-coverage", "Recipients of federal financial assistance under 42 U.S.C. 2000d"],
+    ["t6-coverage", "Implements 34 C.F.R. Part 100"],
+    ["t6-admissions", "Race-conscious admissions at public universities"],
+    ["t6-admissions", "Students for Fair Admissions and race-based scholarships"],
+    ["t6-curriculum-dei", "Bans DEI offices and diversity training at public universities"],
+    ["t6-curriculum-dei", "Critical race theory in K-12 curriculum"],
+    ["t6-harassment", "Antisemitism and shared ancestry harassment on campus"],
+    ["t6-discipline", "Disparate impact in school discipline and suspensions"],
+    ["t6-language-access", "Language access for limited English proficiency families"],
+    ["t6-language-access", "English learners under 20 U.S.C. 1703(f) in schools"],
+    ["t6-health-1557", "Section 1557 nondiscrimination in health programs"],
+    ["t6-health-1557", "§ 1557 nondiscrimination in health programs"],
+    ["t6-health-1557", "§1557 rulemaking"],
+    ["t6-health-1557", "Sec. 1557 ACA nondiscrimination"],
+    ["t6-health-1557", "Revises 45 C.F.R. Part 92"],
+    ["t6-health-1557", "45 CFR 80 compliance for hospitals"],
+    ["t6-enforcement", "Office for Civil Rights compliance reviews and fund termination for race discrimination in schools"],
+    ["t6-enforcement", "Agency enforcement under 42 U.S.C. 2000d-1"],
+  ] satisfies [TitleViTagSlug, string][])("suggests %s for %s", (slug, text) => {
+    const tags = suggestTitleViTagSlugs(text);
+    expect(tags).toContain(slug);
+    expect(tags).toEqual(TITLE_VI_TAG_SLUGS.filter((candidate) => tags.includes(candidate)));
+    expect(suggestPillarTagSlugs("title_vi", text)).toEqual(tags);
+  });
+
+  it("does not over-tag a narrow bill", () => {
+    expect(suggestTitleViTagSlugs("Language access for limited English proficiency")).toEqual([
+      "t6-language-access",
+    ]);
+  });
+
+  it.each([
+    "",
+    "Title VI of the Higher Education Act international education programs",
+    "Title VII of the Civil Rights Act for employees",
+    "Title VIII fair housing",
+    "Deidentified student records",
+    "Hospital funding formula",
+    "College admissions deadlines",
+    "Disparate impact in lending",
+    "Office for Civil Rights fund termination",
+    "   \n\t  ",
+  ])("returns no Title VI tags for non-candidate text: %s", (text) => {
+    expect(suggestTitleViTagSlugs(text)).toEqual([]);
+  });
+
+  it("tags a §1557 rule under every pillar it touches", () => {
+    const text = "Revises 45 C.F.R. Part 92 nondiscrimination in health programs";
+    expect(suggestPillarTagSlugs("title_vi", text)).toContain("t6-health-1557");
+    expect(suggestPillarTagSlugs("ada_504", text)).toContain("ada-health");
+    expect(suggestPillarTagSlugs("title_ix", text)).toEqual([]);
   });
 });

@@ -5,22 +5,42 @@ import { requireRole, requireUser } from "@/lib/auth-guards";
 import {
   getInstrumentsForComparison,
   instrumentWithNotesInclude,
+  parseInstrumentListFilter,
   toInstrument,
 } from "@/lib/queries";
+import { getFeatureConfig } from "@/lib/feature-config";
 import { parseComparisonQuery } from "@/lib/search-params";
 import { DEFAULT_PILLAR_ID } from "@/lib/triage";
 import { formatIssues, instrumentCreateSchema } from "@/lib/validation";
 
+/**
+ * Instruments for up to eight jurisdictions (any level: federal, state,
+ * county, municipal). Optional `it` / `st` / `p` filters narrow by instrument
+ * type (e.g. `it=ordinance`), status and pillar; without them the legacy
+ * Title IX comparison WHERE is used unchanged.
+ */
 export async function GET(request: Request) {
   const guard = await requireUser();
   if (!guard.ok) return guard.response;
 
-  const parsed = parseComparisonQuery(new URL(request.url).searchParams);
+  const searchParams = new URL(request.url).searchParams;
+  const parsed = parseComparisonQuery(searchParams);
   if (!parsed.ok) {
     return NextResponse.json({ error: parsed.error }, { status: 400 });
   }
+  const featureConfig = await getFeatureConfig();
+  const listFilter = parseInstrumentListFilter(searchParams, {
+    enabledPillars: featureConfig.enabledPillarTokens,
+  });
+  if (!listFilter.ok) {
+    return NextResponse.json({ error: listFilter.error }, { status: 400 });
+  }
 
-  const instruments = await getInstrumentsForComparison(parsed);
+  const instruments = await getInstrumentsForComparison({
+    jurisdictionIds: parsed.jurisdictionIds,
+    issueTagIds: parsed.issueTagIds,
+    ...(listFilter.filter ? { filter: listFilter.filter } : {}),
+  });
   return NextResponse.json(instruments);
 }
 
@@ -56,6 +76,11 @@ export async function POST(request: Request) {
 
   const input = parsed.data;
   const pillarIds = input.pillarIds ?? [DEFAULT_PILLAR_ID];
+  const featureConfig = await getFeatureConfig();
+  const disabledPillar = pillarIds.find((id) => !featureConfig.enabledPillars.includes(id));
+  if (disabledPillar) {
+    return NextResponse.json({ error: `Pillar "${disabledPillar}" is not enabled` }, { status: 400 });
+  }
   const triageStatus = input.triageStatus ?? "UNREVIEWED";
   const relevanceConfidence = input.relevanceConfidence ?? null;
   const issueTagIds = [...new Set(input.issueTagIds ?? [])];

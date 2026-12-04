@@ -17,6 +17,9 @@ const EXPECTED_SLUGS = [
   "city-health-dashboard",
   "clery-ipeds",
   "crdc-lea",
+  "crt-forward",
+  "dol-ofccp",
+  "eeoc-charges",
   "eji-2024",
   "fbi-cde",
   "hrsa-hpsa",
@@ -26,7 +29,7 @@ const EXPECTED_SLUGS = [
   "yrbss",
 ];
 
-const NON_REDISTRIBUTABLE = new Set(["chr-2025", "city-health-dashboard"]);
+const NON_REDISTRIBUTABLE = new Set(["chr-2025", "city-health-dashboard", "crt-forward"]);
 
 function base(): Record<string, unknown> {
   return {
@@ -68,7 +71,7 @@ function withMetric(patch: Record<string, unknown>): Record<string, unknown> {
 describe("checked-in datasets/*.json manifests", () => {
   const all = loadAllGeoManifests();
 
-  it("loads all fourteen checked-in manifests and each slug matches its file name", () => {
+  it("loads all seventeen checked-in manifests and each slug matches its file name", () => {
     expect([...all.keys()]).toEqual(EXPECTED_SLUGS);
   });
 
@@ -78,7 +81,15 @@ describe("checked-in datasets/*.json manifests", () => {
         if (metric.measureType === "REPORTED_INCIDENT") expect(metric.higherIsWorse).toBeNull();
       }
     }
-    for (const slug of ["clery-ipeds", "fbi-cde", "crdc-lea", "cdc-dhds", "acs-disability"]) {
+    for (const slug of [
+      "clery-ipeds",
+      "fbi-cde",
+      "crdc-lea",
+      "cdc-dhds",
+      "acs-disability",
+      "eeoc-charges",
+      "dol-ofccp",
+    ]) {
       expect(all.get(slug)!.metrics.every((x) => x.higherIsWorse === null)).toBe(true);
     }
   });
@@ -86,6 +97,7 @@ describe("checked-in datasets/*.json manifests", () => {
   it("records the dataset-level facts the blueprint requires", () => {
     expect(all.get("chr-2025")!.redistributable).toBe(false);
     expect(all.get("city-health-dashboard")!.redistributable).toBe(false);
+    expect(all.get("crt-forward")!.redistributable).toBe(false);
     for (const slug of EXPECTED_SLUGS.filter((s) => !NON_REDISTRIBUTABLE.has(s))) {
       expect(all.get(slug)!.redistributable, slug).toBe(true);
     }

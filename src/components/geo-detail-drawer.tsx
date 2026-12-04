@@ -17,6 +17,7 @@ import {
   type GeoStateRow,
   type GeoStateSummary,
 } from "@/lib/geo/queries";
+import type { CustomOverlay, CustomOverlayRow } from "@/lib/geo/custom-overlay";
 import type { GeoShape } from "@/lib/geo/us-states-svg";
 import type { HeatmapSummary } from "@/types";
 
@@ -27,6 +28,9 @@ export interface GeoDetailDrawerProps {
   /** Spatial overlay row and its dataset metadata, in overlay mode. */
   geoRow?: GeoStateRow;
   geoSummary?: GeoStateSummary | null;
+  /** Custom-dataset overlay row and its dataset metadata (`?l=user:<id>`). */
+  customRow?: CustomOverlayRow;
+  customOverlay?: CustomOverlay | null;
   /** `/?j=US,XX` with every active filter preserved (via `serializeView`). */
   compareHref?: string;
   onClose: () => void;
@@ -61,6 +65,8 @@ export function GeoDetailBody({
   policy,
   geoRow,
   geoSummary,
+  customRow,
+  customOverlay,
   compareHref,
 }: Omit<GeoDetailDrawerProps, "onClose">) {
   const hidden =
@@ -131,6 +137,29 @@ export function GeoDetailBody({
             {geoSummary.release.releasedAt ? ` (${formatDate(geoSummary.release.releasedAt)})` : ""}.
             {geoSummary.frozenBadge ? ` ${geoSummary.frozenBadge}.` : ""}
             {geoSummary.dataset.isCommunityMirror ? " Community mirror of the original source." : ""}
+          </p>
+        </section>
+      )}
+
+      {customOverlay && customRow && (
+        <section aria-labelledby={`${shape.code}-custom`} data-testid="custom-overlay-detail">
+          <h3 id={`${shape.code}-custom`} className="mb-1 font-semibold">
+            {customOverlay.field.label}
+          </h3>
+          <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-0.5">
+            <Row label={customOverlay.valueKind === "categorical" ? "Category" : "Value"}>
+              {customRow.valueText}
+            </Row>
+          </dl>
+          {customRow.bin.suppression && (
+            <p className="mt-1 text-muted-foreground">{SUPPRESSION_DESCRIPTIONS[customRow.bin.suppression]}</p>
+          )}
+          <p className="mt-2 text-xs text-muted-foreground">
+            Source: custom dataset “{customOverlay.dataset.name}” ({customOverlay.dataset.visibility.toLowerCase()})
+            {customOverlay.dataset.committedAt
+              ? `, imported ${formatDate(customOverlay.dataset.committedAt)}`
+              : ""}
+            . Not reviewed by the tracker.
           </p>
         </section>
       )}

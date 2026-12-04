@@ -108,6 +108,31 @@ const PILLAR_ALIASES: Record<string, Pillar> = { "title-ix": "ix" };
 const SOURCE_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const TAG_SLUG_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
+/** Prefix of a custom-dataset overlay layer (`l=user:<datasetId>`). */
+export const CUSTOM_LAYER_PREFIX = "user:";
+/** Dataset ids are cuids; accept the same conservative id alphabet as the API. */
+const CUSTOM_DATASET_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Dataset id from an `l` value (`user:<datasetId>`), or `null` when the value
+ * is not a well-formed custom layer. Syntax only: whether the viewer may see
+ * the dataset is decided server-side (`src/lib/geo/custom-overlay.ts`).
+ */
+export function parseCustomLayer(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed.slice(0, CUSTOM_LAYER_PREFIX.length).toLowerCase() !== CUSTOM_LAYER_PREFIX) {
+    return null;
+  }
+  const id = trimmed.slice(CUSTOM_LAYER_PREFIX.length);
+  return CUSTOM_DATASET_ID_PATTERN.test(id) ? id : null;
+}
+
+/** Canonical `l` value for a dataset id. */
+export function customLayerValue(datasetId: string): string {
+  return `${CUSTOM_LAYER_PREFIX}${datasetId}`;
+}
+
 export interface ViewState {
   /** Jurisdiction codes, in column order (≤ MAX_COMPARISON_JURISDICTIONS). */
   j: string[];
@@ -129,6 +154,13 @@ export interface ViewState {
   rv: ReviewState;
   /** Ingest sources (e.g. `congress`, `legiscan`, `fixture`). Empty = all. */
   src: string[];
+  /**
+   * Optional custom-dataset overlay (`user:<datasetId>`). Absent by default.
+   * Not a filter: it never narrows instruments, so `isDefaultFilters`,
+   * `countActiveFilters` and `resetFilters` leave it alone; it only rides
+   * along in links so `/heatmap` and `/` keep the same overlay.
+   */
+  l?: string;
 }
 
 export interface ParsedView {
@@ -349,6 +381,13 @@ export function parseView(
   }
   state.src = sources.sort();
 
+  const rawLayer = readScalar(params, "l");
+  if (rawLayer !== null && rawLayer.trim() !== "") {
+    const datasetId = parseCustomLayer(rawLayer);
+    if (datasetId) state.l = customLayerValue(datasetId);
+    else dropped.push(`l=${rawLayer.trim()}`);
+  }
+
   return { state, dropped };
 }
 
@@ -402,6 +441,10 @@ export function serializeView(state: ViewState, opts: { tagCatalog?: readonly st
 
   const src = [...new Set(state.src)].sort();
   if (src.length > 0) parts.push(`src=${encodeList(src)}`);
+
+  // `user:` and the id alphabet are URL-safe, so the layer stays readable.
+  const layerId = parseCustomLayer(state.l);
+  if (layerId) parts.push(`l=${customLayerValue(layerId)}`);
 
   const query = parts.join("&");
   if (query.length > MAX_VIEW_QUERY_LENGTH) {
@@ -459,7 +502,10 @@ export function countActiveFilters(state: ViewState): number {
 
 /** The view with every non-`j` filter reset to its default. */
 export function resetFilters(state: ViewState): ViewState {
-  return { ...defaultViewState(), j: [...state.j] };
+  const reset: ViewState = { ...defaultViewState(), j: [...state.j] };
+  // The overlay is not a filter; "Reset all" keeps it.
+  if (state.l) reset.l = state.l;
+  return reset;
 }
 
 /**

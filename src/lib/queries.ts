@@ -24,6 +24,10 @@ import { Prisma } from "@prisma/client";
 import {
   INSTRUMENT_STATUS_VALUES,
   INSTRUMENT_TYPE_VALUES,
+  INSTRUMENT_TYPES,
+  PILLARS,
+  STATUSES,
+  type Pillar,
   type ReviewState,
   type ViewState,
   viewStateToFilter as baseViewStateToFilter,
@@ -464,6 +468,75 @@ export function instrumentViewWhere(
 
   where.AND = and;
   return where;
+}
+
+/** Cap on `it` / `st` / `p` tokens accepted by the list API. */
+export const MAX_INSTRUMENT_LIST_FILTER_TOKENS = 16;
+
+export type InstrumentListFilterQuery =
+  | { ok: true; filter: InstrumentViewFilter | null }
+  | { ok: false; error: string };
+
+function readListTokens(params: URLSearchParams, name: string): string[] {
+  return params
+    .getAll(name)
+    .flatMap((v) => v.split(","))
+    .map((v) => v.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/**
+ * Optional `GET /api/instruments` filters, using the public view's URL
+ * vocabulary: `it` (instrument types, e.g. `it=ordinance`), `st` (statuses)
+ * and `p` (pillar tokens `ix`, `vi`, `vii`, `ada`; default Title IX). Each
+ * accepts repeated or comma-separated values. Unknown values are rejected
+ * rather than silently widening the result. `filter: null` means none were
+ * given, so callers keep the legacy comparison WHERE unchanged.
+ */
+export function parseInstrumentListFilter(
+  params: URLSearchParams,
+  opts: { enabledPillars?: readonly string[] } = {}
+): InstrumentListFilterQuery {
+  const enabledTokens =
+    opts.enabledPillars === undefined
+      ? null
+      : new Set(opts.enabledPillars.filter((t): t is Pillar => (PILLARS as readonly string[]).includes(t)));
+  const lists = {
+    it: { values: readListTokens(params, "it"), allowed: INSTRUMENT_TYPES as readonly string[] },
+    st: { values: readListTokens(params, "st"), allowed: STATUSES as readonly string[] },
+    p: { values: readListTokens(params, "p"), allowed: PILLARS as readonly string[] },
+  };
+  let total = 0;
+  for (const [name, { values, allowed }] of Object.entries(lists)) {
+    total += values.length;
+    const unknown = values.find((v) => !allowed.includes(v));
+    if (unknown !== undefined) {
+      return { ok: false, error: `Unknown ${name} value "${unknown.slice(0, 40)}"` };
+    }
+    if (name === "p" && enabledTokens) {
+      const disabled = values.find((v) => !enabledTokens.has(v as Pillar));
+      if (disabled !== undefined) {
+        return { ok: false, error: `Pillar "${disabled.slice(0, 40)}" is not enabled` };
+      }
+    }
+  }
+  if (total > MAX_INSTRUMENT_LIST_FILTER_TOKENS) {
+    return { ok: false, error: `At most ${MAX_INSTRUMENT_LIST_FILTER_TOKENS} it/st/p values` };
+  }
+  // Omitting `p` means the legacy Title IX scope. Do not let that implicit
+  // default bypass feature flags when Title IX is disabled.
+  if (lists.p.values.length === 0 && enabledTokens && !enabledTokens.has("ix")) {
+    return { ok: false, error: 'Pillar "ix" is not enabled' };
+  }
+  if (total === 0) return { ok: true, filter: null };
+
+  const uniq = (values: string[]) => [...new Set(values)];
+  const filter: InstrumentViewFilter = {
+    types: uniq(lists.it.values).map((t) => t.toUpperCase() as InstrumentType),
+    statuses: uniq(lists.st.values).map((s) => s.toUpperCase() as InstrumentStatus),
+  };
+  if (lists.p.values.length > 0) filter.pillarIds = pillarIdsFromTokens(uniq(lists.p.values));
+  return { ok: true, filter };
 }
 
 /** True when the filter would not narrow the default comparison. */

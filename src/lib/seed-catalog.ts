@@ -58,8 +58,9 @@ export const JURISDICTIONS_CATALOG = [
 /**
  * Canonical policy pillars. Migration 20261203010000_multi_pillar_and_views
  * inserts the same rows (ON CONFLICT DO NOTHING) and
- * 20261203040000_custom_datasets_and_ada_pillar flips `ada_504` on; the
- * migration drift test fails if the two disagree.
+ * 20261203040000_custom_datasets_and_ada_pillar flips `ada_504` on,
+ * 20261203050000_activate_title_vii_and_title_vi flips `title_vi` and
+ * `title_vii` on; the migration drift test fails if the two disagree.
  */
 export const POLICY_PILLARS_CATALOG = [
   {
@@ -80,7 +81,8 @@ export const POLICY_PILLARS_CATALOG = [
     description:
       "Title VI of the Civil Rights Act of 1964 (42 U.S.C. 2000d et seq.) and related state law.",
     sortOrder: 2,
-    enabled: false,
+    // Activated by migration 20261203050000_activate_title_vii_and_title_vi.
+    enabled: true,
   },
   {
     id: "title_vii",
@@ -90,7 +92,8 @@ export const POLICY_PILLARS_CATALOG = [
     description:
       "Title VII of the Civil Rights Act of 1964 (42 U.S.C. 2000e et seq.) and related state employment law.",
     sortOrder: 3,
-    enabled: false,
+    // Activated by migration 20261203050000_activate_title_vii_and_title_vi.
+    enabled: true,
   },
   {
     id: "ada_504",
@@ -256,6 +259,154 @@ export const ISSUE_TAGS_CATALOG = [
     sortOrder: 108,
     description:
       "Agency enforcement, remedies and the private right of action for disability discrimination (42 U.S.C. 12101 et seq.; 29 U.S.C. 794a).",
+  },
+  // Title VI matrix rows. Migration
+  // 20261203050000_activate_title_vii_and_title_vi inserts the same rows; the
+  // sort-order range 201-208 is reserved for this pillar.
+  {
+    slug: "t6-coverage",
+    pillarId: "title_vi",
+    theme: "coverage",
+    label: "Who & what is covered",
+    sortOrder: 201,
+    description:
+      "Which programs and recipients of federal financial assistance are covered, and how race, color and national origin (including shared ancestry) are defined (42 U.S.C. 2000d et seq.).",
+  },
+  {
+    slug: "t6-admissions",
+    pillarId: "title_vi",
+    theme: "dei",
+    label: "Race-conscious admissions",
+    sortOrder: 202,
+    description:
+      "Use of race, color or national origin in admissions, scholarships and program eligibility.",
+  },
+  {
+    slug: "t6-curriculum-dei",
+    pillarId: "title_vi",
+    theme: "dei",
+    label: "Curriculum, DEI programs & training",
+    sortOrder: 203,
+    description:
+      "Diversity, equity and inclusion offices, programming, training and curriculum content in federally funded programs.",
+  },
+  {
+    slug: "t6-harassment",
+    pillarId: "title_vi",
+    theme: "harassment",
+    label: "Racial & shared-ancestry harassment",
+    sortOrder: 204,
+    description:
+      "Hostile-environment standards for harassment based on race, color or national origin, including antisemitism and other shared-ancestry harassment.",
+  },
+  {
+    slug: "t6-discipline",
+    pillarId: "title_vi",
+    theme: "enforcement",
+    label: "School discipline & disparate impact",
+    sortOrder: 205,
+    description:
+      "Discipline policies, disparate-impact analysis and the administration of federally funded programs.",
+  },
+  {
+    slug: "t6-language-access",
+    pillarId: "title_vi",
+    theme: "accessibility",
+    label: "Language access & English learners",
+    sortOrder: 206,
+    description:
+      "Meaningful access for people with limited English proficiency and services for English learners.",
+  },
+  {
+    slug: "t6-health-1557",
+    pillarId: "title_vi",
+    theme: "coverage",
+    label: "Healthcare & ACA Section 1557",
+    sortOrder: 207,
+    description:
+      "Race, color and national-origin nondiscrimination in health programs, including Section 1557 of the Affordable Care Act (42 U.S.C. 18116).",
+  },
+  {
+    slug: "t6-enforcement",
+    pillarId: "title_vi",
+    theme: "enforcement",
+    label: "Enforcement, funding & remedies",
+    sortOrder: 208,
+    description:
+      "Agency investigations, fund termination, compliance reviews and private remedies for Title VI violations.",
+  },
+  // Title VII matrix rows (same migration); sort-order range 301-308.
+  {
+    slug: "t7-coverage",
+    pillarId: "title_vii",
+    theme: "coverage",
+    label: "Who & what is covered",
+    sortOrder: 301,
+    description:
+      "Covered employers and protected characteristics under Title VII (42 U.S.C. 2000e et seq.), including sexual orientation and gender identity.",
+  },
+  {
+    slug: "t7-harassment",
+    pillarId: "title_vii",
+    theme: "harassment",
+    label: "Workplace harassment standard",
+    sortOrder: 302,
+    description:
+      "Hostile-work-environment and quid-pro-quo harassment standards and employer liability.",
+  },
+  {
+    slug: "t7-retaliation",
+    pillarId: "title_vii",
+    theme: "retaliation",
+    label: "Retaliation & protected activity",
+    sortOrder: 303,
+    description:
+      "Protections for employees who oppose discrimination or participate in a charge, investigation or proceeding.",
+  },
+  {
+    slug: "t7-pay",
+    pillarId: "title_vii",
+    theme: "coverage",
+    label: "Pay equity & compensation",
+    sortOrder: 304,
+    description:
+      "Compensation discrimination, pay transparency and equal-pay requirements alongside Title VII.",
+  },
+  {
+    slug: "t7-pregnancy",
+    pillarId: "title_vii",
+    theme: "pregnancy",
+    label: "Pregnancy & accommodations",
+    sortOrder: 305,
+    description:
+      "Pregnancy discrimination and accommodation duties, including the Pregnancy Discrimination Act and the Pregnant Workers Fairness Act.",
+  },
+  {
+    slug: "t7-dei-hiring",
+    pillarId: "title_vii",
+    theme: "dei",
+    label: "DEI, affirmative action & hiring",
+    sortOrder: 306,
+    description:
+      "Diversity programs, affirmative action and race- or sex-conscious hiring, promotion and training practices.",
+  },
+  {
+    slug: "t7-religion",
+    pillarId: "title_vii",
+    theme: "religious-exemption",
+    label: "Religious accommodation & exemptions",
+    sortOrder: 307,
+    description:
+      "Religious accommodation, undue hardship and the exemptions for religious employers.",
+  },
+  {
+    slug: "t7-enforcement",
+    pillarId: "title_vii",
+    theme: "enforcement",
+    label: "EEOC enforcement & remedies",
+    sortOrder: 308,
+    description:
+      "EEOC charges, agency enforcement, litigation and remedies for employment discrimination.",
   },
 ] as const;
 

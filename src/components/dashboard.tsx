@@ -24,6 +24,111 @@ import {
 } from "@/lib/view-state";
 import type { CellNote, Instrument, IssueTag, Jurisdiction } from "@/types";
 
+/** Serializable custom-dataset context for `?l=user:<id>` (built on the server). */
+export interface CustomContextRow {
+  /** Canonical `l` value, e.g. `user:ck123`. */
+  layer: string;
+  datasetName: string;
+  fieldLabel: string;
+  unit: string | null;
+  visibility: string;
+  /** Per jurisdiction code: visible value, or "No data" / a suppression label. */
+  cells: Record<string, { valueText: string; kind: "ZERO" | "NO_DATA" | "SUPPRESSED" | "CLASS" }>;
+}
+
+/**
+ * Optional "Custom Data Context" band under the comparison matrix. Same
+ * column order and widths as the matrix so values line up with the compared
+ * jurisdictions; it never adds rows to the matrix itself.
+ */
+export function CustomDataContext({
+  context,
+  jurisdictions,
+  heatmapHref,
+  removeHref,
+}: {
+  context: CustomContextRow;
+  jurisdictions: Pick<Jurisdiction, "id" | "code" | "name">[];
+  heatmapHref: string;
+  removeHref: string;
+}) {
+  const fieldLabel = context.unit ? `${context.fieldLabel} (${context.unit})` : context.fieldLabel;
+  return (
+    <section aria-labelledby="custom-data-context-heading" className="mt-6" data-testid="custom-data-context">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <h3 id="custom-data-context-heading" className="text-base font-semibold">
+          Custom Data Context
+        </h3>
+        <div className="flex flex-wrap gap-3 text-xs">
+          <Link
+            href={heatmapHref}
+            className="font-medium underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+          >
+            Show on heatmap
+          </Link>
+          <Link
+            href={removeHref}
+            className="font-medium underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+          >
+            Remove custom data row
+          </Link>
+        </div>
+      </div>
+      <p className="mb-2 text-xs text-muted-foreground">
+        From the {context.visibility.toLowerCase()} custom dataset “{context.datasetName}”. Imported data, not
+        reviewed by the tracker.
+      </p>
+      <div
+        role="region"
+        aria-labelledby="custom-data-context-heading"
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Scrollable table region must be keyboard-focusable (WCAG 2.1.1)
+        tabIndex={0}
+        className="overflow-x-auto rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <table className="w-full caption-bottom text-sm">
+          <caption className="sr-only">
+            {fieldLabel} from the custom dataset {context.datasetName}, for each compared jurisdiction.
+          </caption>
+          <thead>
+            <tr className="border-b">
+              <th scope="col" className="h-10 w-[200px] px-2 text-left align-middle font-medium text-muted-foreground sticky left-0 bg-background">
+                Custom data
+              </th>
+              {jurisdictions.map((j) => (
+                <th key={j.id} scope="col" className="h-10 min-w-[200px] px-2 text-center align-middle font-medium text-muted-foreground">
+                  {j.name}
+                  <span className="sr-only"> ({j.code})</span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-b">
+              <th scope="row" className="p-2 text-left align-top font-medium sticky left-0 bg-background">
+                <div>{fieldLabel}</div>
+                <div className="mt-1 text-xs font-normal text-muted-foreground">{context.datasetName}</div>
+              </th>
+              {jurisdictions.map((j) => {
+                const cell = context.cells[j.code] ?? { valueText: "No data", kind: "NO_DATA" as const };
+                const muted = cell.kind === "NO_DATA" || cell.kind === "SUPPRESSED";
+                return (
+                  <td
+                    key={j.id}
+                    data-code={j.code}
+                    className={`p-2 text-center align-top ${muted ? "italic text-muted-foreground" : "font-medium"}`}
+                  >
+                    {cell.valueText}
+                  </td>
+                );
+              })}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
@@ -168,6 +273,7 @@ export function Dashboard({
   filterSummary,
   filterTags,
   filterOptions,
+  customContext = null,
 }: {
   canEdit: boolean;
   jurisdictions: Jurisdiction[];
@@ -190,6 +296,8 @@ export function Dashboard({
   filterTags?: FilterIssueTag[];
   /** Feature flags + role for the filter UI. Absent = no filter controls (legacy callers). */
   filterOptions?: FilterOptions;
+  /** Optional custom-dataset context row for `?l=user:<id>` (access-checked on the server). */
+  customContext?: CustomContextRow | null;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -319,6 +427,14 @@ export function Dashboard({
             filterSummary={filterSummary}
             resetHref={resetHref}
           />
+          {customContext && selectedJurisdictions.length >= 2 && (
+            <CustomDataContext
+              context={customContext}
+              jurisdictions={selectedJurisdictions}
+              heatmapHref={buildViewHref("/heatmap", { ...currentView, l: customContext.layer })}
+              removeHref={buildViewHref("/", currentView, { l: undefined })}
+            />
+          )}
           <PublicDataFreshness freshness={freshness} />
         </CardContent>
       </Card>

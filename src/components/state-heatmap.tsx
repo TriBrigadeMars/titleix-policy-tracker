@@ -27,7 +27,15 @@ import { BivariateExplorer, exportHref, useGeoJson } from "@/components/bivariat
 import { MapLibreDrilldown } from "@/components/maplibre-drilldown";
 import { DRILLDOWN_SCALES, type Baseline, type DrilldownScale, type GeoDrilldown } from "@/lib/geo/bivariate";
 import type { PublicFreshness } from "@/lib/queries";
-import { serializeView, type ViewState } from "@/lib/view-state";
+import type { CustomOverlay, CustomOverlayOption } from "@/lib/geo/custom-overlay";
+import {
+  CUSTOM_LAYER_PREFIX,
+  DEFAULT_VIEW_STATE,
+  PILLAR_LABELS,
+  serializeView,
+  type Pillar,
+  type ViewState,
+} from "@/lib/view-state";
 import type { HeatmapSummary, IssueTag } from "@/types";
 
 export const POLICY_MODE = "policy";
@@ -70,7 +78,10 @@ export function heatmapHref(
   extra: { m?: string | null; sel?: string | null; mode?: HeatmapMode | null; nb?: Baseline | null }
 ): string {
   const parts: string[] = [];
-  const base = viewState ? serializeView(viewState) : "";
+  // One overlay slot: choosing a spatial metric (`m`) clears a custom layer (`l`).
+  const metricChosen = Boolean(extra.m && extra.m !== POLICY_MODE);
+  const view = viewState && metricChosen && viewState.l ? { ...viewState, l: undefined } : viewState;
+  const base = view ? serializeView(view) : "";
   if (base) parts.push(base);
   if (extra.m && extra.m !== POLICY_MODE) parts.push(`m=${encodeURIComponent(extra.m)}`);
   if (extra.sel) parts.push(`sel=${encodeURIComponent(extra.sel)}`);
@@ -78,6 +89,13 @@ export function heatmapHref(
   if (extra.mode === "bivariate" || extra.mode === "drilldown") parts.push(`mode=${extra.mode}`);
   if (extra.nb === "state") parts.push("nb=state");
   return parts.length > 0 ? `/heatmap?${parts.join("&")}` : "/heatmap";
+}
+
+/** "Title IX", "Title IX and Title VI", "Title IX, Title VI and Title VII". */
+export function pillarPhrase(pillars: readonly Pillar[] | undefined): string {
+  const list = (pillars && pillars.length > 0 ? pillars : DEFAULT_VIEW_STATE.p).map((p) => PILLAR_LABELS[p]);
+  if (list.length === 1) return list[0];
+  return `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
 }
 
 /** Instruments that exist but are hidden by the active filters (0 if none). */
@@ -280,6 +298,104 @@ export function buildGeoModel(summary: GeoStateSummary, viewState: ViewState | u
   };
 }
 
+/**
+ * Map/table model for a custom-dataset overlay. Colours come from the live
+ * map palette (`--map-seq-*`, derived from the theme by `MapPaletteScope`);
+ * every tile also carries a text value or category code, so colour is never
+ * the only cue.
+ */
+export function buildCustomModel(overlay: CustomOverlay, viewState: ViewState | undefined): MapModel {
+  const data = new Map<string, MapDatum>();
+  const rows: GeoTableRow[] = [];
+  const usedReasons = new Set<string>();
+  let anyNoData = false;
+  const categorical = overlay.valueKind === "categorical";
+  const codeFor = new Map(overlay.categories.map((c) => [c.classIndex, c.code]));
+  const view: ViewState | undefined = viewState ? { ...viewState, l: overlay.layer } : undefined;
+
+  for (const r of overlay.rows) {
+    const bin = r.bin;
+    let datum: MapDatum;
+    if (bin.kind === "NO_DATA") {
+      anyNoData = true;
+      datum = {
+        code: r.code,
+        fill: "var(--map-nodata-fill)",
+        labelColor: "var(--map-nodata-label)",
+        pattern: "diagonal",
+        shortLabel: "—",
+        ariaLabel: `${r.name} (${r.code}): ${r.valueText}.`,
+        tooltip: [r.valueText],
+      };
+    } else if (bin.kind === "SUPPRESSED") {
+      usedReasons.add(bin.label);
+      datum = {
+        code: r.code,
+        fill: "var(--map-supp-fill)",
+        labelColor: "var(--map-supp-label)",
+        pattern: "cross",
+        shortLabel: bin.suppression === "PH" || bin.suppression === "GQ" ? bin.label : "S",
+        ariaLabel: `${r.name} (${r.code}): ${bin.label}.`,
+        tooltip: [bin.label],
+      };
+    } else {
+      const cls = Math.min(bin.classIndex ?? 0, SEQUENTIAL_CLASS_COUNT - 1);
+      const categoryCode = categorical ? codeFor.get(cls) : undefined;
+      datum = {
+        code: r.code,
+        fill: seqFill(cls),
+        labelColor: seqLabel(cls),
+        pattern: "none",
+        shortLabel: categorical
+          ? (categoryCode ?? "•")
+          : bin.kind === "ZERO"
+            ? "0"
+            : formatGeoValue(r.value ?? 0),
+        ariaLabel: `${r.name} (${r.code}): ${r.valueText}.`,
+        tooltip: [r.valueText],
+      };
+    }
+    data.set(r.code, datum);
+    rows.push({
+      code: r.code,
+      geoId: r.geoId,
+      name: r.name,
+      sortValue: categorical ? null : bin.kind === "CLASS" ? r.value : bin.kind === "ZERO" ? 0 : null,
+      valueText: r.valueText,
+      cells: categorical
+        ? { category: bin.kind === "CLASS" ? (codeFor.get(bin.classIndex ?? -1) ?? "—") : "—" }
+        : {},
+      href: heatmapHref(view, { sel: r.code }),
+    });
+  }
+
+  const legend: LegendItem[] = categorical
+    ? overlay.categories.map((c) => ({
+        label: `${c.code}: ${c.label} (${c.count})`,
+        fill: seqFill(c.classIndex),
+      }))
+    : [
+        { label: "0", fill: seqFill(0) },
+        ...overlay.classLabels.map((label, i) => ({
+          label,
+          fill: seqFill(Math.min(i, SEQUENTIAL_CLASS_COUNT - 1)),
+        })),
+      ];
+  if (anyNoData) legend.push({ label: "No data", fill: "var(--map-nodata-fill)", pattern: "diagonal" });
+  if (usedReasons.size > 0) {
+    legend.push({ label: [...usedReasons].join(" / "), fill: "var(--map-supp-fill)", pattern: "cross" });
+  }
+
+  const unit = overlay.field.unit;
+  return {
+    data,
+    rows,
+    columns: categorical ? [{ id: "category", label: "Legend code" }] : [],
+    valueLabel: unit ? `${overlay.field.label} (${unit})` : overlay.field.label,
+    legend,
+  };
+}
+
 // ── Components ──────────────────────────────────────────────────────────
 
 function Legend({ items, title }: { items: LegendItem[]; title: string }) {
@@ -288,8 +404,8 @@ function Legend({ items, title }: { items: LegendItem[]; title: string }) {
     <div className="mt-4">
       <p className="mb-1 text-xs font-medium text-muted-foreground">{title}</p>
       <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-        {items.map((item) => (
-          <li key={item.label} className="flex items-center gap-1.5">
+        {items.map((item, i) => (
+          <li key={`${item.label}:${i}`} className="flex items-center gap-1.5">
             <svg width="18" height="12" aria-hidden="true" className="geo-swatch shrink-0">
               <rect
                 width="18"
@@ -502,6 +618,8 @@ export function StateHeatmap({
   geoEnabled,
   initialMode = null,
   initialBaseline = "nation",
+  customOptions = [],
+  customOverlay = null,
 }: {
   summaries: HeatmapSummary[];
   freshness: PublicFreshness;
@@ -522,6 +640,10 @@ export function StateHeatmap({
   initialMode?: HeatmapMode | null;
   /** `?nb=` Nation-vs.-State percentile baseline. */
   initialBaseline?: Baseline;
+  /** Custom datasets this viewer may overlay (already access-checked on the server). */
+  customOptions?: CustomOverlayOption[];
+  /** Classified custom overlay for `?l=user:<id>`, or null. */
+  customOverlay?: CustomOverlay | null;
 }) {
   const router = useRouter();
   const modeSelectId = useId();
@@ -529,12 +651,14 @@ export function StateHeatmap({
   const [scrollTable, setScrollTable] = useState(false);
   const { message, announce } = useAnnouncer();
   const metricId = geoSummary?.metric.id ?? null;
-  const geoAvailable = geoEnabled ?? (metricOptions.length > 0 || geoSummary !== null);
+  const customAvailable = customOptions.length > 0 || customOverlay !== null;
+  const geoAvailable = (geoEnabled ?? (metricOptions.length > 0 || geoSummary !== null)) || customAvailable;
+  const overlayActive = geoSummary !== null || customOverlay !== null;
   const [clientMode, setClientMode] = useState<"bivariate" | "drilldown" | null>(
     initialMode === "bivariate" || initialMode === "drilldown" ? initialMode : null
   );
   const [baseline, setBaseline] = useState<Baseline>(initialBaseline);
-  const mode: HeatmapMode = clientMode ?? (geoSummary ? "overlay" : "policy");
+  const mode: HeatmapMode = clientMode ?? (overlayActive ? "overlay" : "policy");
 
   useEffect(() => setSelectedCode(selected), [selected]);
 
@@ -558,8 +682,17 @@ export function StateHeatmap({
   );
 
   const model = useMemo(
-    () => (geoSummary ? buildGeoModel(geoSummary, viewState) : buildPolicyModel(summaries, viewState)),
-    [geoSummary, summaries, viewState]
+    () =>
+      customOverlay
+        ? buildCustomModel(customOverlay, viewState)
+        : geoSummary
+          ? buildGeoModel(geoSummary, viewState)
+          : buildPolicyModel(summaries, viewState),
+    [customOverlay, geoSummary, summaries, viewState]
+  );
+  const withoutLayer = useMemo<ViewState | undefined>(
+    () => (viewState?.l ? { ...viewState, l: undefined } : viewState),
+    [viewState]
   );
   const policyByCode = useMemo(
     () => new Map(summaries.map((s) => [s.jurisdiction.code, s])),
@@ -609,17 +742,32 @@ export function StateHeatmap({
         return;
       }
       setClientMode(null);
-      if (next === "overlay" && !geoSummary && metricOptions.length > 0) {
+      if (next === "overlay" && !overlayActive && metricOptions.length > 0) {
         const def = metricOptions.find((o) => o.isDefault) ?? metricOptions[0];
         router.push(heatmapHref(viewState, { m: def.metricId, sel: selectedCode, nb: baseline }), { scroll: false });
-      } else if (next === "policy" && geoSummary) {
-        router.push(heatmapHref(viewState, { sel: selectedCode, nb: baseline }), { scroll: false });
+      } else if (next === "overlay" && !overlayActive && customOptions.length > 0) {
+        const first = customOptions[0];
+        router.push(heatmapHref(viewState && { ...viewState, l: first.layer }, { sel: selectedCode, nb: baseline }), {
+          scroll: false,
+        });
+      } else if (next === "policy" && overlayActive) {
+        router.push(heatmapHref(withoutLayer, { sel: selectedCode, nb: baseline }), { scroll: false });
       } else {
         window.history.replaceState(null, "", heatmapHref(viewState, hrefExtra({ sel: selectedCode, mode: null })));
       }
       announce(`${HEATMAP_MODE_LABELS[next]} mode.`);
     },
-    [announce, baseline, geoSummary, hrefExtra, metricOptions, router, selectedCode, viewState]
+    [announce, baseline, customOptions, hrefExtra, metricOptions, overlayActive, router, selectedCode, viewState, withoutLayer]
+  );
+
+  const changeLayer = useCallback(
+    (value: string) => {
+      const href = value.startsWith(CUSTOM_LAYER_PREFIX)
+        ? heatmapHref(viewState ? { ...viewState, l: value } : undefined, { sel: selectedCode, nb: baseline })
+        : heatmapHref(withoutLayer, { m: value, sel: selectedCode, nb: baseline });
+      router.push(href, { scroll: false });
+    },
+    [baseline, router, selectedCode, viewState, withoutLayer]
   );
 
   const changeBaseline = useCallback(
@@ -632,22 +780,45 @@ export function StateHeatmap({
 
   const selectedShape = selectedCode ? shapeByCode(selectedCode) : undefined;
   const selectedPolicy = selectedShape ? policyByCode.get(selectedShape.code) : undefined;
-  const selectedGeoRow = selectedShape && geoSummary
+  const selectedGeoRow = selectedShape && geoSummary && !customOverlay
     ? geoSummary.rows.find((r) => r.code === selectedShape.code)
     : undefined;
+  const selectedCustomRow = selectedShape && customOverlay
+    ? customOverlay.rows.find((r) => r.code === selectedShape.code)
+    : undefined;
 
-  const mapTitle = geoSummary
-    ? `${geoSummary.metric.label} by state and territory`
-    : "Title IX legislative activity by state and territory";
-  const mapDescription = geoSummary
-    ? `Hexagon map, one equal-size tile per state. Values are grouped into ${model.legend.length} legend classes. Hatched tiles have no data; cross-hatched tiles are suppressed by the source. The table below lists every value.`
-    : "Hexagon map, one equal-size tile per state plus a federal tile. Darker tiles have more relevant instruments. Cross-hatched tiles have instruments hidden by the current filters. The table below lists every count.";
+  const pillars = pillarPhrase(viewState?.p);
+  const mapTitle = customOverlay
+    ? `${customOverlay.field.label} (${customOverlay.dataset.name}) by state and territory`
+    : geoSummary
+      ? `${geoSummary.metric.label} by state and territory`
+      : `${pillars} legislative activity by state and territory`;
+  const mapDescription = customOverlay
+    ? customOverlay.valueKind === "categorical"
+      ? `Hexagon map, one equal-size tile per state. Each tile shows the letter code of its category from the legend. Hatched tiles have no data. The table below lists every value.`
+      : `Hexagon map, one equal-size tile per state. Values are grouped into ${model.legend.length} legend classes. Hatched tiles have no data; cross-hatched tiles are suppressed. The table below lists every value.`
+    : geoSummary
+      ? `Hexagon map, one equal-size tile per state. Values are grouped into ${model.legend.length} legend classes. Hatched tiles have no data; cross-hatched tiles are suppressed by the source. The table below lists every value.`
+      : "Hexagon map, one equal-size tile per state plus a federal tile. Darker tiles have more relevant instruments. Cross-hatched tiles have instruments hidden by the current filters. The table below lists every count.";
+  const layerValue = customOverlay?.layer ?? metricId ?? POLICY_MODE;
+  const listedCustom =
+    customOverlay && !customOptions.some((o) => o.layer === customOverlay.layer)
+      ? [
+          ...customOptions,
+          {
+            layer: customOverlay.layer,
+            datasetId: customOverlay.dataset.id,
+            name: customOverlay.dataset.name,
+            visibility: customOverlay.dataset.visibility,
+          },
+        ]
+      : customOptions;
 
   return (
     <main id="main-content" tabIndex={-1} className="container mx-auto py-8 px-4 pb-20">
       <h1 className="text-3xl font-bold mb-2">National Heatmap</h1>
       <p className="text-muted-foreground mb-6">
-        Title IX legislative activity across the states, territories and the federal government. Select
+        {pillars} legislative activity across the states, territories and the federal government. Select
         any state for details and a side-by-side comparison with federal policy.
       </p>
 
@@ -672,7 +843,11 @@ export function StateHeatmap({
           <Card>
             <CardContent className="pt-6 space-y-4">
               {geoAvailable && (
-                <ModeSwitcher mode={mode} onChange={switchMode} overlayAvailable={metricOptions.length > 0 || geoSummary !== null} />
+                <ModeSwitcher
+                  mode={mode}
+                  onChange={switchMode}
+                  overlayAvailable={metricOptions.length > 0 || geoSummary !== null || customAvailable}
+                />
               )}
               {(mode === "bivariate" || mode === "drilldown") && <BaselineToggle baseline={baseline} onChange={changeBaseline} />}
 
@@ -690,32 +865,77 @@ export function StateHeatmap({
               )}
 
               {(mode === "policy" || mode === "overlay") && (<>
-              {metricOptions.length > 0 && (
+              {(metricOptions.length > 0 || listedCustom.length > 0) && (
                 <div className="flex flex-col gap-1">
                   <label htmlFor={modeSelectId} className="text-sm font-medium">
                     Map layer
                   </label>
                   <select
                     id={modeSelectId}
-                    value={metricId ?? POLICY_MODE}
-                    onChange={(e) =>
-                      router.push(heatmapHref(viewState, { m: e.target.value, sel: selectedCode, nb: baseline }), {
-                        scroll: false,
-                      })
-                    }
+                    value={layerValue}
+                    onChange={(e) => changeLayer(e.target.value)}
                     className="h-9 max-w-md rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <option value={POLICY_MODE}>Legislative policy count</option>
-                    {metricOptions.map((o) => (
-                      <option key={o.metricId} value={o.metricId}>
-                        {o.metricLabel} — {o.datasetName}
-                      </option>
-                    ))}
+                    {metricOptions.length > 0 && listedCustom.length > 0 ? (
+                      <optgroup label="Published spatial metrics">
+                        {metricOptions.map((o) => (
+                          <option key={o.metricId} value={o.metricId}>
+                            {o.metricLabel} — {o.datasetName}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : (
+                      metricOptions.map((o) => (
+                        <option key={o.metricId} value={o.metricId}>
+                          {o.metricLabel} — {o.datasetName}
+                        </option>
+                      ))
+                    )}
+                    {listedCustom.length > 0 && (
+                      <optgroup label="Custom datasets">
+                        {listedCustom.map((o) => (
+                          <option key={o.layer} value={o.layer} data-layer={o.layer}>
+                            {o.name} ({o.visibility.toLowerCase()})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
                 </div>
               )}
 
-              {geoSummary && (
+              {customOverlay && (
+                <div className="space-y-2" data-testid="custom-overlay-info">
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="font-medium">{customOverlay.field.label}</span>
+                    <span className="text-muted-foreground">{customOverlay.dataset.name}</span>
+                    <Badge variant="outline">Custom dataset · {customOverlay.dataset.visibility.toLowerCase()}</Badge>
+                  </div>
+                  <p role="note" className="rounded-md border border-border bg-muted p-3 text-sm text-foreground">
+                    <strong className="font-semibold">About custom data: </strong>
+                    This layer comes from an imported dataset, not from the tracker&apos;s reviewed sources. Check
+                    its provenance before drawing conclusions.
+                  </p>
+                  {customOverlay.dataset.description && (
+                    <p className="text-xs text-muted-foreground">{customOverlay.dataset.description}</p>
+                  )}
+                  {customOverlay.duplicateKeys > 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      {customOverlay.duplicateKeys} duplicate state row
+                      {customOverlay.duplicateKeys === 1 ? " was" : "s were"} ignored; the first row for each state is
+                      shown.
+                    </p>
+                  )}
+                  {customOverlay.truncated && (
+                    <p className="text-xs text-muted-foreground">
+                      This dataset is larger than the map reads; some rows were not loaded.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {geoSummary && !customOverlay && (
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center gap-2 text-sm">
                     <span className="font-medium">{geoSummary.metric.label}</span>
@@ -758,7 +978,7 @@ export function StateHeatmap({
                 description={mapDescription}
                 selectedCode={selectedCode}
                 onSelect={(code) => select(code, "map")}
-                showFederal={!geoSummary}
+                showFederal={!overlayActive}
               />
 
               <Legend items={model.legend} title={model.valueLabel} />
@@ -772,7 +992,9 @@ export function StateHeatmap({
                 shape={selectedShape}
                 policy={selectedPolicy}
                 geoRow={selectedGeoRow}
-                geoSummary={geoSummary}
+                geoSummary={customOverlay ? null : geoSummary}
+                customRow={selectedCustomRow}
+                customOverlay={customOverlay}
                 compareHref={selectedPolicy ? publicCellHref(selectedShape.code, null, viewState) : undefined}
                 onClose={clearSelection}
               />

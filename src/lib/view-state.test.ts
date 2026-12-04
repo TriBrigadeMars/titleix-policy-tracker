@@ -18,6 +18,8 @@ import {
   sourcesWithoutDemo,
   statusPresetFor,
   type ViewState,
+  customLayerValue,
+  parseCustomLayer,
 } from "./view-state";
 
 const CATALOG = ["coverage", "athletics", "grievance", "harassment"];
@@ -270,7 +272,7 @@ describe("serializeView", () => {
 
   it("falls back to j only when the output would exceed the cap", () => {
     const tags = Array.from({ length: 40 }, (_, i) => `tag-${"x".repeat(55)}-${i}`);
-    expect(serializeView(view({ j: ["US", "CA"], t: tags }))).toBe("j=US,CA");
+    expect(serializeView(view({ j: ["US", "CA"], t: tags, l: "user:ds1" }))).toBe("j=US,CA");
     expect(
       serializeView(
         view({
@@ -473,5 +475,75 @@ describe("status presets and sources", () => {
     expect(pillarTokenForId("ada_504")).toBe("ada");
     expect(pillarTokenForId("title_ix")).toBe("ix");
     expect(pillarTokenForId("nope")).toBeNull();
+  });
+});
+
+describe("custom overlay layer (l=user:<id>)", () => {
+  it("parses a well-formed user layer and normalizes the prefix", () => {
+    expect(parseCustomLayer("user:ckabc123")).toBe("ckabc123");
+    expect(parseCustomLayer(" USER:ck_a-1 ")).toBe("ck_a-1");
+    const { state, dropped } = parseView({ l: "User:ckabc123" });
+    expect(state.l).toBe("user:ckabc123");
+    expect(dropped).toEqual([]);
+  });
+
+  it("drops malformed layers instead of keeping them", () => {
+    for (const bad of [
+      "ckabc",
+      "user:",
+      "user:a/b",
+      "user:<x>",
+      "user:a.b",
+      "user:abc&p=vi",
+      "user:..",
+      "metric:abc",
+      `user:${"a".repeat(65)}`,
+    ]) {
+      expect(parseCustomLayer(bad)).toBeNull();
+      const { state, dropped } = parseView({ l: bad });
+      expect(state.l).toBeUndefined();
+      expect(dropped).toEqual([`l=${bad}`]);
+    }
+  });
+
+  it("drops l with other non-j filters when the raw query is over the cap", () => {
+    const params = new URLSearchParams();
+    params.set("j", "US,CA");
+    params.set("l", "user:ds1");
+    params.set("src", "x".repeat(MAX_VIEW_QUERY_LENGTH));
+    const { state, dropped } = parseView(params);
+    expect(state).toEqual(view({ j: ["US", "CA"] }));
+    expect(state.l).toBeUndefined();
+    expect(dropped).toEqual(["query too long; filters reset"]);
+  });
+
+  it("leaves the default state untouched when absent or blank", () => {
+    expect(parseView({}).state).toEqual(defaultViewState());
+    expect("l" in parseView({ l: "" }).state).toBe(false);
+  });
+
+  it("is not a filter: defaults, counts and reset ignore it", () => {
+    const state: ViewState = { ...defaultViewState(), l: "user:ds1" };
+    expect(isDefaultFilters(state)).toBe(true);
+    expect(countActiveFilters(state)).toBe(0);
+    expect(activeFilterChips(state)).toEqual([]);
+    expect(resetFilters({ ...state, st: ["passed"] }).l).toBe("user:ds1");
+  });
+
+  it("serializes after every filter and round-trips with multi-pillar views", () => {
+    const { state } = parseView(
+      { j: "US,CA", p: "vi,ix,ada", st: "passed", l: "user:ds1" },
+      { enabledPillars: PILLARS }
+    );
+    expect(state.p).toEqual(["ix", "vi", "ada"]);
+    const query = serializeView(state);
+    expect(query).toBe("j=US,CA&p=ix,vi,ada&st=passed&l=user:ds1");
+    expect(parseView(new URLSearchParams(query), { enabledPillars: PILLARS }).state).toEqual(state);
+    expect(buildViewHref("/heatmap", state, { l: undefined })).toBe("/heatmap?j=US,CA&p=ix,vi,ada&st=passed");
+  });
+
+  it("never serializes a hand-built invalid layer", () => {
+    expect(serializeView({ ...defaultViewState(), l: "user:../x" })).toBe("");
+    expect(customLayerValue("abc")).toBe("user:abc");
   });
 });

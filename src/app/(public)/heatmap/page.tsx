@@ -6,10 +6,12 @@ import {
   type FeatureConfig,
 } from "@/lib/feature-config";
 import { PublicReadOnlyNote } from "@/components/public-readonly-note";
+import { getFilterIssueTags } from "@/lib/filter-tags";
 import {
   getHeatmapSummaries,
   getIssueTags,
   getPublicFreshness,
+  viewStateToFilter,
 } from "@/lib/queries";
 import { POLICY_MODE, StateHeatmap } from "@/components/state-heatmap";
 import {
@@ -18,14 +20,17 @@ import {
   type GeoMetricOption,
   type GeoStateSummary,
 } from "@/lib/geo/queries";
+import {
+  listCustomOverlayOptions,
+  loadCustomOverlay,
+  overlayDroppedLabel,
+  type CustomOverlay,
+  type CustomOverlayOption,
+  type OverlayViewer,
+} from "@/lib/geo/custom-overlay";
 import { resolveSelection } from "@/lib/geo/us-states-svg";
 import { isUserRole } from "@/lib/roles";
-import {
-  DEFAULT_ENABLED_PILLARS,
-  isDefaultFilters,
-  parseView,
-  viewStateToFilter,
-} from "@/lib/view-state";
+import { DEFAULT_ENABLED_PILLARS, isDefaultFilters, parseView } from "@/lib/view-state";
 
 export const metadata: Metadata = {
   title: "National Heatmap",
@@ -81,6 +86,31 @@ async function loadFeatureConfig(): Promise<FeatureConfig | null> {
   }
 }
 
+/**
+ * Custom-dataset overlay (`?l=user:<id>`) plus the datasets the viewer may
+ * pick. Gated by `customImportsEnabled` and dataset visibility inside
+ * `custom-overlay.ts`; failures degrade to "no custom layer".
+ */
+async function loadCustom(
+  layer: string | undefined,
+  viewer: OverlayViewer | null,
+  customImportsEnabled: boolean
+): Promise<{ options: CustomOverlayOption[]; overlay: CustomOverlay | null; dropped: string | null }> {
+  const gate = { customImportsEnabled };
+  const [options, result] = await Promise.all([
+    Promise.resolve()
+      .then(() => listCustomOverlayOptions(viewer, gate))
+      .catch((error: unknown) => {
+        console.error("[heatmap] custom overlay options unavailable", error);
+        return [] as CustomOverlayOption[];
+      }),
+    layer ? loadCustomOverlay(layer, viewer, gate) : Promise.resolve(null),
+  ]);
+  if (!result) return { options, overlay: null, dropped: null };
+  if (result.status === "ok") return { options, overlay: result.overlay, dropped: null };
+  return { options, overlay: null, dropped: overlayDroppedLabel(result) };
+}
+
 export default async function HeatmapPage({
   searchParams,
 }: {
@@ -90,38 +120,72 @@ export default async function HeatmapPage({
   // explain that to a signed-out visitor and clamps `rv`. No editor controls.
   const session = await auth();
   const role = isUserRole(session?.user?.role) ? session.user.role : null;
+  const viewer: OverlayViewer | null = session?.user?.id && role ? { id: session.user.id, role } : null;
   const params = (await searchParams) ?? {};
 
-  // The tag catalog only matters when the link filters by issue (`t`).
-  const issueTags = params.t !== undefined ? await getIssueTags() : [];
+  // Pillars, stance and the tag catalog follow the deployment config exactly
+  // as on `/`, so `?p=ix,vi,vii,ada` filters the map the same way.
+  const featureConfig = await loadFeatureConfig();
+  const enabledPillars = featureConfig?.enabledPillarTokens ?? DEFAULT_ENABLED_PILLARS;
+
+  // The tag catalog only matters when the link filters by issue (`t`): matrix
+  // rows plus every enabled pillar's tags and sub-tags (same order as `/`).
+  const [matrixTags, filterTags] =
+    params.t !== undefined
+      ? await Promise.all([
+          getIssueTags(),
+          featureConfig
+            ? Promise.resolve()
+                .then(() => getFilterIssueTags(featureConfig.enabledPillars))
+                .then((tags) => tags ?? [])
+                .catch((error: unknown) => {
+                  console.error("[heatmap] filter tags unavailable:", error);
+                  return [];
+                })
+            : Promise.resolve([]),
+        ])
+      : [[], []];
+  const issueTags = [
+    ...filterTags.map((t) => ({ id: t.id, slug: t.slug, label: t.label })),
+    ...matrixTags.filter((t) => !filterTags.some((f) => f.slug === t.slug)),
+  ];
   const { state: viewState, dropped } = parseView(params, {
     role,
     tagCatalog: issueTags.map((t) => t.slug),
-    enabledPillars: DEFAULT_ENABLED_PILLARS,
+    enabledPillars,
+    stanceEnabled: featureConfig?.stanceEnabled ?? false,
   });
   const filter = isDefaultFilters(viewState)
     ? undefined
     : viewStateToFilter(viewState, issueTags);
 
-  const [summaries, freshness, featureConfig] = await Promise.all([
+  const [summaries, freshness, custom] = await Promise.all([
     filter ? getHeatmapSummaries(filter) : getHeatmapSummaries(),
     getPublicFreshness(),
-    loadFeatureConfig(),
+    loadCustom(viewState.l, viewer, featureConfig?.customImportsEnabled ?? false),
   ]);
+  if (custom.dropped) {
+    // Never carry an unusable layer into links (or leak that it exists).
+    delete viewState.l;
+    dropped.push(custom.dropped);
+  }
 
   // With the geo module disabled, overlays are ignored cleanly: no metric
   // selector, no `?m=` resolution, just the legislative policy map.
+  // A custom layer (`l`) takes the map's single overlay slot, so `m` is not
+  // resolved while one is shown.
   const geo = (featureConfig?.geoEnabled ?? true)
     ? await loadGeo(
-        scalar(params.m),
+        custom.overlay ? null : scalar(params.m),
         featureConfig?.nibrsCoverageFloor ?? DEFAULT_STORED_FEATURE_CONFIG.nibrsCoverageFloor
       )
     : { metricOptions: [] as GeoMetricOption[], geoSummary: null as GeoStateSummary | null };
 
   const selected = resolveSelection(scalar(params.sel));
   // The federal tile has no spatial value; drop it from overlay selections.
+  const overlayActive = geo.geoSummary !== null || custom.overlay !== null;
   const selectedCode =
-    selected && !(geo.geoSummary && selected.kind === "federal") ? selected.code : null;
+    selected && !(overlayActive && selected.kind === "federal") ? selected.code : null;
 
   return (
     <>
@@ -135,6 +199,8 @@ export default async function HeatmapPage({
         metricOptions={geo.metricOptions}
         geoSummary={geo.geoSummary}
         selected={selectedCode}
+        customOptions={custom.options}
+        customOverlay={custom.overlay}
       />
     </>
   );

@@ -198,7 +198,9 @@ describe("pillar-scoped comparison readers (PGlite)", () => {
     expect(seven.relevantCount).toBe(1); // SEVEN
     expect(seven.unfilteredCount).toBe(1);
     expect(seven.issueTagCount).toBe(1); // q-7
-    expect(seven.totalIssueTags).toBe(1);
+    // q-7 plus the 8 Title VII matrix rows from
+    // 20261203050000_activate_title_vii_and_title_vi.
+    expect(seven.totalIssueTags).toBe(1 + 8);
   });
 
   it("treats a hostile source string as a literal parameter, never SQL text", async () => {

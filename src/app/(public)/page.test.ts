@@ -13,6 +13,8 @@ const {
   getFeatureConfig,
   getFilterIssueTags,
   resolveSavedViewQuery,
+  loadCustomOverlay,
+  listCustomOverlayOptions,
 } = vi.hoisted(() => ({
   auth: vi.fn(),
   getJurisdictions: vi.fn(),
@@ -26,6 +28,11 @@ const {
   getFeatureConfig: vi.fn(),
   getFilterIssueTags: vi.fn(),
   resolveSavedViewQuery: vi.fn(),
+  loadCustomOverlay: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => ({
+    status: "unavailable",
+    layer: "",
+  })),
+  listCustomOverlayOptions: vi.fn<(...args: unknown[]) => Promise<unknown[]>>(async () => []),
 }));
 
 const DEFAULT_FEATURE_CONFIG = {
@@ -42,9 +49,16 @@ const DEFAULT_FEATURE_CONFIG = {
 vi.mock("@/lib/feature-config", () => ({ getFeatureConfig }));
 // The heatmap's optional spatial overlays (owned by the geo track) must not
 // boot a real database here.
-vi.mock("@/lib/geo/queries", () => ({
+vi.mock("@/lib/geo/queries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/geo/queries")>()),
   listGeoMetricOptions: vi.fn(async () => []),
   getStateSummary: vi.fn(async () => null),
+}));
+// Only the database-backed loaders are stubbed; the pure builders stay real.
+vi.mock("@/lib/geo/custom-overlay", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/geo/custom-overlay")>()),
+  loadCustomOverlay,
+  listCustomOverlayOptions,
 }));
 vi.mock("@/lib/filter-tags", () => ({ getFilterIssueTags }));
 vi.mock("@/lib/saved-views.server", () => ({ resolveSavedViewQuery }));
@@ -68,6 +82,7 @@ import type { ReactElement, ReactNode } from "react";
 import { Dashboard } from "@/components/dashboard";
 import { PublicReadOnlyNote } from "@/components/public-readonly-note";
 import { StateHeatmap } from "@/components/state-heatmap";
+import { buildCustomOverlay } from "@/lib/geo/custom-overlay";
 import Home from "./page";
 import HeatmapPage from "./heatmap/page";
 
@@ -516,5 +531,180 @@ describe("public heatmap page", () => {
     const heatmap = findByType(tree, StateHeatmap);
     const props = heatmap!.props as { viewState: { st: string[] } };
     expect(props.viewState.st).toEqual(["proposed"]);
+  });
+});
+
+const CUSTOM_OVERLAY = buildCustomOverlay({
+  dataset: {
+    id: "ds1",
+    name: "Climate Survey",
+    description: null,
+    visibility: "INTERNAL",
+    committedAt: null,
+    sourceUrl: null,
+  },
+  field: { name: "rate", label: "Rate", dataType: "number", isGeoKey: false, isMetric: true, unit: "%" },
+  rows: [
+    { geoKey: "STATE:06", jurisdictionId: null, values: { rate: 12 } },
+    { geoKey: "STATE:48", jurisdictionId: null, values: { rate: "S" } },
+  ],
+});
+
+const ALL_PILLARS_CONFIG = {
+  ...DEFAULT_FEATURE_CONFIG,
+  enabledPillars: ["title_ix", "title_vi", "title_vii", "ada_504"],
+  enabledPillarTokens: ["ix", "vi", "vii", "ada"],
+  customImportsEnabled: true,
+};
+
+const FRESHNESS = {
+  lastSuccessfulRunAt: null,
+  lastSuccessfulSource: null,
+  lastFailedRunAt: null,
+  lastFailedErrorClass: null,
+  oldestLastCheckedAt: null,
+  newestLastCheckedAt: null,
+};
+
+describe("heatmap multi-pillar view and custom overlays", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getFeatureConfig.mockResolvedValue(ALL_PILLARS_CONFIG);
+    getFilterIssueTags.mockResolvedValue(FILTER_TAGS);
+    getHeatmapSummaries.mockResolvedValue([]);
+    getIssueTags.mockResolvedValue(TAGS);
+    getPublicFreshness.mockResolvedValue(FRESHNESS);
+    listCustomOverlayOptions.mockResolvedValue([]);
+    loadCustomOverlay.mockResolvedValue({ status: "unavailable", layer: "user:ds1" });
+  });
+
+  function heatmapProps(tree: ReactNode) {
+    const heatmap = findByType(tree, StateHeatmap);
+    if (!heatmap) throw new Error("StateHeatmap not rendered");
+    return heatmap.props as {
+      viewState: { p: string[]; t: string[]; l?: string };
+      dropped: string[];
+      customOverlay: unknown;
+      customOptions: unknown[];
+    };
+  }
+
+  it("honors every enabled pillar from the feature config", async () => {
+    auth.mockResolvedValue(null);
+    const tree = await HeatmapPage({ searchParams: Promise.resolve({ p: "ada,vi,ix,vii" }) });
+    const props = heatmapProps(tree);
+    expect(props.viewState.p).toEqual(["ix", "vi", "vii", "ada"]);
+    expect(props.dropped).toEqual([]);
+    // A non-default pillar set is an active filter, so summaries are filtered.
+    expect(getHeatmapSummaries).toHaveBeenCalledWith(expect.any(Object));
+  });
+
+  it("still drops pillars the deployment has not enabled", async () => {
+    auth.mockResolvedValue(null);
+    getFeatureConfig.mockResolvedValue(DEFAULT_FEATURE_CONFIG);
+    const tree = await HeatmapPage({ searchParams: Promise.resolve({ p: "ix,vi" }) });
+    expect(heatmapProps(tree).viewState.p).toEqual(["ix"]);
+    expect(heatmapProps(tree).dropped).toEqual(["p=vi"]);
+  });
+
+  it("accepts pillar sub-tags in the heatmap tag catalog", async () => {
+    auth.mockResolvedValue(null);
+    const tree = await HeatmapPage({ searchParams: Promise.resolve({ t: "dating-dv-stalking" }) });
+    expect(heatmapProps(tree).viewState.t).toEqual(["dating-dv-stalking"]);
+    expect(getHeatmapSummaries).toHaveBeenCalledWith(expect.objectContaining({ tagIds: ["tag-dv"] }));
+  });
+
+  it("renders an accessible custom overlay for the signed-in viewer", async () => {
+    auth.mockResolvedValue(EDITOR_SESSION);
+    loadCustomOverlay.mockResolvedValue({ status: "ok", overlay: CUSTOM_OVERLAY });
+    const options = [{ layer: "user:ds1", datasetId: "ds1", name: "Climate Survey", visibility: "INTERNAL" }];
+    listCustomOverlayOptions.mockResolvedValue(options);
+
+    const tree = await HeatmapPage({ searchParams: Promise.resolve({ l: "user:ds1", p: "ix,vi" }) });
+    const props = heatmapProps(tree);
+    expect(loadCustomOverlay).toHaveBeenCalledWith(
+      "user:ds1",
+      { id: "editor-1", role: "EDITOR" },
+      { customImportsEnabled: true }
+    );
+    expect(listCustomOverlayOptions).toHaveBeenCalledWith(
+      { id: "editor-1", role: "EDITOR" },
+      { customImportsEnabled: true }
+    );
+    expect(props.customOverlay).toBe(CUSTOM_OVERLAY);
+    expect(props.customOptions).toEqual(options);
+    expect(props.viewState.l).toBe("user:ds1");
+    expect(props.viewState.p).toEqual(["ix", "vi"]);
+  });
+
+  it("drops an unavailable custom layer and keeps it out of links", async () => {
+    auth.mockResolvedValue(null);
+    const tree = await HeatmapPage({ searchParams: Promise.resolve({ l: "user:ds1" }) });
+    const props = heatmapProps(tree);
+    expect(props.customOverlay).toBeNull();
+    expect(props.viewState.l).toBeUndefined();
+    expect(props.dropped).toEqual(["l=user:ds1 (custom data not available)"]);
+    expect(loadCustomOverlay).toHaveBeenCalledWith("user:ds1", null, { customImportsEnabled: true });
+  });
+
+  it("passes the imports flag through so a disabled module never loads data", async () => {
+    auth.mockResolvedValue(EDITOR_SESSION);
+    getFeatureConfig.mockResolvedValue({ ...ALL_PILLARS_CONFIG, customImportsEnabled: false });
+    await HeatmapPage({ searchParams: Promise.resolve({ l: "user:ds1" }) });
+    expect(loadCustomOverlay).toHaveBeenCalledWith(
+      "user:ds1",
+      { id: "editor-1", role: "EDITOR" },
+      { customImportsEnabled: false }
+    );
+  });
+});
+
+describe("comparison matrix custom data context row", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getFeatureConfig.mockResolvedValue(ALL_PILLARS_CONFIG);
+    getFilterIssueTags.mockResolvedValue([]);
+    resolveSavedViewQuery.mockResolvedValue(null);
+    getJurisdictions.mockResolvedValue(JURISDICTIONS);
+    getIssueTags.mockResolvedValue(TAGS);
+    getDefaultComparisonCodes.mockResolvedValue([]);
+    getPublicFreshness.mockResolvedValue(FRESHNESS);
+    loadCustomOverlay.mockResolvedValue({ status: "ok", overlay: CUSTOM_OVERLAY });
+  });
+
+  it("aligns custom values to the compared jurisdictions", async () => {
+    auth.mockResolvedValue(EDITOR_SESSION);
+    const tree = await Home({ searchParams: Promise.resolve({ j: "US,CA,TX", l: "user:ds1" }) });
+    const props = dashboardProps(tree);
+    expect(props.customContext).toEqual({
+      layer: "user:ds1",
+      datasetName: "Climate Survey",
+      fieldLabel: "Rate",
+      unit: "%",
+      visibility: "INTERNAL",
+      cells: {
+        US: { valueText: "No data", kind: "NO_DATA" },
+        CA: { valueText: "12%", kind: "CLASS" },
+        TX: { valueText: "Suppressed", kind: "SUPPRESSED" },
+      },
+    });
+    expect((props.viewState as { l?: string }).l).toBe("user:ds1");
+  });
+
+  it("omits the row and reports the layer when it is not accessible", async () => {
+    auth.mockResolvedValue(null);
+    loadCustomOverlay.mockResolvedValue({ status: "unavailable", layer: "user:ds1" });
+    const tree = await Home({ searchParams: Promise.resolve({ j: "US,CA", l: "user:ds1" }) });
+    const props = dashboardProps(tree);
+    expect(props.customContext).toBeNull();
+    expect((props.viewState as { l?: string }).l).toBeUndefined();
+    expect(props.dropped).toEqual(["l=user:ds1 (custom data not available)"]);
+  });
+
+  it("does not look anything up without an l param", async () => {
+    auth.mockResolvedValue(null);
+    const tree = await Home({ searchParams: Promise.resolve({ j: "US,CA" }) });
+    expect(dashboardProps(tree).customContext).toBeNull();
+    expect(loadCustomOverlay).not.toHaveBeenCalled();
   });
 });

@@ -217,7 +217,7 @@ describe("PGlite local database bootstrap (migrations + seed + local session)", 
         ]);
 
         expect(jurCount).toBe(52);
-        expect(tagCount).toBe(22);
+        expect(tagCount).toBe(38);
         expect(instCount).toBeGreaterThanOrEqual(10);
         expect(session?.user.email).toBe(LOCAL_ADMIN_EMAIL);
         expect(session?.user.role).toBe("ADMIN");
