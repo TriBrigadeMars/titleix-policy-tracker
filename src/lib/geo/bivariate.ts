@@ -39,48 +39,45 @@ import {
 import { US_STATE_RECORDS } from "@/lib/geo/us-states-svg";
 import type { GeoScale, MeasureType, SuppressionReason } from "@prisma/client";
 
-// ── Vocabulary ──────────────────────────────────────────────────────────
+import {
+  BASELINES,
+  BIVARIATE_CODES,
+  BIVARIATE_MEASURE_TYPES,
+  BIVARIATE_REPORTED_INCIDENT_REFUSAL,
+  NOT_CODED_LABEL,
+  POLICY_CLASSES,
+  POLICY_CLASS_LABELS,
+  TERTILES,
+  TERTILE_LABELS,
+  bivariateIndex,
+  type Baseline,
+  type BivariateCode,
+  type BivariateScale,
+  type DrilldownScale,
+  type PolicyClass,
+  type Tertile,
+} from "@/lib/geo/bivariate-types";
 
-export const POLICY_CLASSES = ["A", "B", "C"] as const;
-export type PolicyClass = (typeof POLICY_CLASSES)[number];
-
-export const TERTILES = [1, 2, 3] as const;
-export type Tertile = (typeof TERTILES)[number];
-
-export type BivariateCode = `${PolicyClass}${Tertile}`;
-
-/** All nine codes, column-major (`A1, A2, A3, B1, …`), matching `MapPalette.bivariate[x][y]`. */
-export const BIVARIATE_CODES: readonly BivariateCode[] = POLICY_CLASSES.flatMap((x) =>
-  TERTILES.map((y) => `${x}${y}` as BivariateCode)
-);
-
-export const BASELINES = ["nation", "state"] as const;
-export type Baseline = (typeof BASELINES)[number];
-
-/** Measure types allowed on the bivariate Y axis. */
-export const BIVARIATE_MEASURE_TYPES: readonly MeasureType[] = ["SURVEY_PREVALENCE", "COMPOSITE_INDEX"];
-
-/** Sub-state scales the drill-down serves. */
-export const DRILLDOWN_SCALES = ["COUNTY", "PLACE", "LEA", "TRACT", "ZCTA", "CAMPUS", "HPSA"] as const;
-export type DrilldownScale = (typeof DRILLDOWN_SCALES)[number];
-
-/** Scales the bivariate explorer accepts (state overview + drill-down scales). */
-export const BIVARIATE_SCALES = ["STATE", ...DRILLDOWN_SCALES] as const;
-export type BivariateScale = (typeof BIVARIATE_SCALES)[number];
-
-export const POLICY_CLASS_LABELS: Record<PolicyClass, string> = {
-  A: "Low / no coded protection",
-  B: "Partial coded protection",
-  C: "Strong coded protection",
-};
-
-export const TERTILE_LABELS: Record<Tertile, string> = {
-  1: "Lower third",
-  2: "Middle third",
-  3: "Upper third",
-};
-
-export const NOT_CODED_LABEL = "Not coded";
+export {
+  BASELINES,
+  BIVARIATE_CODES,
+  BIVARIATE_MEASURE_TYPES,
+  BIVARIATE_REPORTED_INCIDENT_REFUSAL,
+  BIVARIATE_SCALES,
+  DRILLDOWN_SCALES,
+  NOT_CODED_LABEL,
+  POLICY_CLASSES,
+  POLICY_CLASS_LABELS,
+  TERTILES,
+  TERTILE_LABELS,
+  bivariateIndex,
+  type Baseline,
+  type BivariateCode,
+  type BivariateScale,
+  type DrilldownScale,
+  type PolicyClass,
+  type Tertile,
+} from "@/lib/geo/bivariate-types";
 
 /**
  * Hard cap on child units returned by one drill-down (tracts in the largest
@@ -100,9 +97,6 @@ export class BivariateEligibilityError extends Error {
     this.code = code;
   }
 }
-
-export const BIVARIATE_REPORTED_INCIDENT_REFUSAL =
-  "Reported-incident metrics (for example Clery, NIBRS or CRDC incident counts) cannot be paired with policy coding. Reported counts reflect reporting infrastructure, not where people are least safe, so a bivariate \"risk\" view would be misleading.";
 
 /** Incident-reporting systems whose data must never feed a bivariate pairing, whatever its tagged measure type. */
 const REPORTED_INCIDENT_SOURCE_PATTERN = /\b(clery|nibrs|crdc|ucr|fbi[\s_-]*cde)\b/i;
@@ -216,10 +210,6 @@ export function bivariateCode(x: PolicyClass | null, y: Tertile | null): Bivaria
 }
 
 /** `[xIndex, yIndex]` into `MapPalette.bivariate`. */
-export function bivariateIndex(code: BivariateCode): [number, number] {
-  return [POLICY_CLASSES.indexOf(code[0] as PolicyClass), Number(code[1]) - 1];
-}
-
 export function suppressionLabel(reason: SuppressionReason): string | null {
   return reason === "NONE" ? null : SUPPRESSION_LABELS[reason];
 }

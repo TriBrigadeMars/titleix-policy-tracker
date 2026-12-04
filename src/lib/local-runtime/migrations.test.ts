@@ -14,6 +14,7 @@ import {
   bootstrapLocalPGlite,
   type LocalDatabaseHandle,
 } from "./pglite-bootstrap";
+import { SchemaDowngradeError } from "../../../electron/update-policy";
 
 const MIGRATIONS_DIR = path.resolve(process.cwd(), "prisma", "migrations");
 const LAST_PRE_PILLAR_MIGRATION = "20261106220000_ingest_runs";
@@ -25,6 +26,7 @@ const PHASE1_MIGRATIONS = [
 const VAULT_MIGRATION = "20261203030000_document_vault_and_fetch_policy";
 const CUSTOM_DATA_MIGRATION = "20261203040000_custom_datasets_and_ada_pillar";
 const TITLE_VI_VII_MIGRATION = "20261203050000_activate_title_vii_and_title_vi";
+const DROP_LEGACY_TRIAGE_MIGRATION = "20261203060000_drop_legacy_instrument_triage";
 const DEFAULT_FETCH_HOSTS = [
   "api.congress.gov",
   "api.legiscan.com",
@@ -46,6 +48,36 @@ function migrationDirs(): string[] {
     .filter((d) => d.isDirectory())
     .map((d) => d.name)
     .sort();
+}
+
+async function columnNames(pg: PGlite, table: string): Promise<string[]> {
+  const res = await pg.query<{ column_name: string }>(
+    `SELECT column_name FROM information_schema.columns
+      WHERE table_schema = current_schema() AND table_name = $1
+      ORDER BY column_name`,
+    [table]
+  );
+  return res.rows.map((r) => r.column_name);
+}
+
+async function indexNames(pg: PGlite, table: string): Promise<string[]> {
+  const res = await pg.query<{ indexname: string }>(
+    "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename = $1",
+    [table]
+  );
+  return res.rows.map((r) => r.indexname);
+}
+
+/** Copy the checked-in migrations up to and including `last` into `dir`. */
+function copyMigrationsThrough(dir: string, last: string): void {
+  for (const name of migrationDirs()) {
+    if (name > last) continue;
+    fs.mkdirSync(path.join(dir, name), { recursive: true });
+    fs.copyFileSync(
+      path.join(MIGRATIONS_DIR, name, "migration.sql"),
+      path.join(dir, name, "migration.sql")
+    );
+  }
 }
 
 function readMigration(name: string): string {
@@ -115,6 +147,19 @@ describe("checked-in migrations (static)", () => {
     expect(dirs[start + 1 + PHASE1_MIGRATIONS.length]).toBe(VAULT_MIGRATION);
     expect(dirs[start + 2 + PHASE1_MIGRATIONS.length]).toBe(CUSTOM_DATA_MIGRATION);
     expect(dirs[start + 3 + PHASE1_MIGRATIONS.length]).toBe(TITLE_VI_VII_MIGRATION);
+    expect(dirs[start + 4 + PHASE1_MIGRATIONS.length]).toBe(DROP_LEGACY_TRIAGE_MIGRATION);
+  });
+
+  it("drops the legacy instrument triage columns idempotently", () => {
+    const sql = readMigration(DROP_LEGACY_TRIAGE_MIGRATION);
+    expect(sql).toMatch(/DROP INDEX IF EXISTS "instruments_triage_status_status_idx"/);
+    expect(sql).toMatch(/DROP COLUMN IF EXISTS "triage_status"/);
+    expect(sql).toMatch(/DROP COLUMN IF EXISTS "relevance_confidence"/);
+    expect(sql).toMatch(/ON CONFLICT \("instrument_id", "pillar_id"\) DO NOTHING/);
+    expect(sql).toMatch(/AND NOT EXISTS \(/);
+    expect(sql).not.toMatch(/PostGIS|geometry|geography/i);
+    // The per-pillar columns are never touched.
+    expect(sql).not.toMatch(/ALTER TABLE "instrument_pillars"/);
   });
 
   it("defines the chunk search vector as a STORED generated column with a GIN index", () => {
@@ -696,6 +741,7 @@ describe("upgrading a pre-pillar database", () => {
       VAULT_MIGRATION,
       CUSTOM_DATA_MIGRATION,
       TITLE_VI_VII_MIGRATION,
+      DROP_LEGACY_TRIAGE_MIGRATION,
     ]);
   }, 120_000);
 
@@ -721,15 +767,15 @@ describe("upgrading a pre-pillar database", () => {
       { instrument_id: "inst_unr", pillar_id: "title_ix", triage_status: "UNREVIEWED", relevance_confidence: null, stance: "UNCODED" },
     ]);
 
-    const legacy = await pg.query<{ id: string; triage_status: string; relevance_confidence: number | null; stance: string; settings: string[] }>(
-      `SELECT id, triage_status::text, relevance_confidence, stance::text, settings
-         FROM instruments ORDER BY id`
+    const kept = await pg.query<{ id: string; stance: string; settings: string[] }>(
+      `SELECT id, stance::text, settings FROM instruments ORDER BY id`
     );
-    expect(legacy.rows).toEqual([
-      { id: "inst_not", triage_status: "NOT_RELEVANT", relevance_confidence: 10, stance: "UNCODED", settings: [] },
-      { id: "inst_rel", triage_status: "RELEVANT", relevance_confidence: 90, stance: "UNCODED", settings: [] },
-      { id: "inst_unr", triage_status: "UNREVIEWED", relevance_confidence: null, stance: "UNCODED", settings: [] },
+    expect(kept.rows).toEqual([
+      { id: "inst_not", stance: "UNCODED", settings: [] },
+      { id: "inst_rel", stance: "UNCODED", settings: [] },
+      { id: "inst_unr", stance: "UNCODED", settings: [] },
     ]);
+    expect(await columnNames(pg, "instruments")).not.toContain("triage_status");
     const tags = await pg.query("SELECT * FROM instrument_issue_tags");
     expect(tags.rows).toHaveLength(1);
   });
@@ -845,4 +891,163 @@ describe("upgrading a pre-pillar database", () => {
       )).rows[0].enabled_pillars
     ).toEqual(["title_ix", "ada_504", "title_vi", "title_vii"]);
   });
+});
+
+describe("Phase 5: dropping the legacy instrument triage columns", () => {
+  let tmp: string;
+  let pg: PGlite;
+
+  beforeAll(async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "titleix-phase5-"));
+    const prePhase5 = path.join(tmp, "migrations");
+    copyMigrationsThrough(prePhase5, TITLE_VI_VII_MIGRATION);
+    pg = new PGlite();
+    await applyCheckedInMigrations(pg, prePhase5);
+
+    // A post-Phase-1, pre-Phase-5 database: per-pillar rows that diverge from
+    // the legacy columns (pillar wins), plus instruments written without any
+    // pillar row — decided (must be carried over) and undecided (stays
+    // implicit Title IX UNREVIEWED).
+    await pg.exec(`
+      INSERT INTO jurisdictions (id, code, name, level, updated_at)
+        VALUES ('jur_tx', 'TX', 'Texas', 'STATE', NOW());
+      INSERT INTO instruments (id, jurisdiction_id, type, identifier, title, status, triage_status, relevance_confidence, stance, updated_at) VALUES
+        ('p_ix',      'jur_tx', 'BILL', 'HB 1', 'Pillar-managed IX',      'PROPOSED', 'UNREVIEWED',   NULL, 'UNCODED',    NOW()),
+        ('p_vii',     'jur_tx', 'BILL', 'HB 2', 'Title VII only',         'PROPOSED', 'UNREVIEWED',   NULL, 'UNCODED',    NOW()),
+        ('legacy_rel','jur_tx', 'BILL', 'HB 3', 'Legacy decided',         'PASSED',   'RELEVANT',     75,   'PROTECTIVE', NOW()),
+        ('legacy_conf','jur_tx','BILL', 'HB 4', 'Legacy confidence only', 'PASSED',   'UNREVIEWED',   40,   'UNCODED',    NOW()),
+        ('legacy_unr','jur_tx', 'BILL', 'HB 5', 'Legacy unreviewed',      'PASSED',   'UNREVIEWED',   NULL, 'UNCODED',    NOW());
+      INSERT INTO instrument_pillars (instrument_id, pillar_id, triage_status, relevance_confidence, stance, match_score, matched_terms, updated_at) VALUES
+        ('p_ix',  'title_ix',  'NOT_RELEVANT', 5,  'RESTRICTIVE', 12, ARRAY['title ix'], NOW()),
+        ('p_ix',  'title_vii', 'RELEVANT',     80, 'UNCODED',     30, ARRAY['employment'], NOW()),
+        ('p_vii', 'title_vii', 'RELEVANT',     60, 'PROCEDURAL',  20, ARRAY['hiring'], NOW());
+    `);
+
+    const applied = await applyCheckedInMigrations(pg, MIGRATIONS_DIR);
+    expect(applied).toEqual([DROP_LEGACY_TRIAGE_MIGRATION]);
+  }, 120_000);
+
+  afterAll(async () => {
+    await pg?.close();
+    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("removes triage_status / relevance_confidence and their index from instruments", async () => {
+    const cols = await columnNames(pg, "instruments");
+    expect(cols).not.toContain("triage_status");
+    expect(cols).not.toContain("relevance_confidence");
+    expect(cols).toEqual(expect.arrayContaining(["id", "status", "stance", "settings"]));
+    expect(await indexNames(pg, "instruments")).not.toContain(
+      "instruments_triage_status_status_idx"
+    );
+  });
+
+  it("keeps every per-pillar triage column on instrument_pillars", async () => {
+    expect(await columnNames(pg, "instrument_pillars")).toEqual(
+      expect.arrayContaining([
+        "triage_status",
+        "relevance_confidence",
+        "stance",
+        "match_score",
+        "matched_terms",
+      ])
+    );
+    expect(await indexNames(pg, "instrument_pillars")).toContain(
+      "instrument_pillars_pillar_id_triage_status_idx"
+    );
+  });
+
+  it("preserves all triage data in instrument_pillars with zero data loss", async () => {
+    const rows = await pg.query<{
+      instrument_id: string;
+      pillar_id: string;
+      triage_status: string;
+      relevance_confidence: number | null;
+      stance: string;
+      match_score: number | null;
+      matched_terms: string[];
+    }>(
+      `SELECT instrument_id, pillar_id, triage_status::text, relevance_confidence,
+              stance::text, match_score, matched_terms
+         FROM instrument_pillars ORDER BY instrument_id, pillar_id`
+    );
+    expect(rows.rows).toEqual([
+      // Decided legacy rows with no pillar state are carried over verbatim.
+      { instrument_id: "legacy_conf", pillar_id: "title_ix", triage_status: "UNREVIEWED", relevance_confidence: 40, stance: "UNCODED", match_score: null, matched_terms: [] },
+      { instrument_id: "legacy_rel", pillar_id: "title_ix", triage_status: "RELEVANT", relevance_confidence: 75, stance: "PROTECTIVE", match_score: null, matched_terms: [] },
+      // Existing per-pillar rows are never overwritten by legacy values.
+      { instrument_id: "p_ix", pillar_id: "title_ix", triage_status: "NOT_RELEVANT", relevance_confidence: 5, stance: "RESTRICTIVE", match_score: 12, matched_terms: ["title ix"] },
+      { instrument_id: "p_ix", pillar_id: "title_vii", triage_status: "RELEVANT", relevance_confidence: 80, stance: "UNCODED", match_score: 30, matched_terms: ["employment"] },
+      // An undecided legacy default does not invent a Title IX row.
+      { instrument_id: "p_vii", pillar_id: "title_vii", triage_status: "RELEVANT", relevance_confidence: 60, stance: "PROCEDURAL", match_score: 20, matched_terms: ["hiring"] },
+    ]);
+
+    // Undecided rows with no pillar state stay pillar-less (implicit Title IX UNREVIEWED).
+    const pillarless = await pg.query<{ id: string }>(
+      `SELECT id FROM instruments i
+        WHERE NOT EXISTS (SELECT 1 FROM instrument_pillars ip WHERE ip.instrument_id = i.id)`
+    );
+    expect(pillarless.rows).toEqual([{ id: "legacy_unr" }]);
+    expect(
+      (await pg.query<{ n: number }>("SELECT count(*)::int AS n FROM instruments")).rows[0].n
+    ).toBe(5);
+  });
+
+    it("is idempotent when re-run after the columns are gone", async () => {
+    await pg.exec(readMigration(DROP_LEGACY_TRIAGE_MIGRATION));
+    expect(
+      (await pg.query<{ n: number }>("SELECT count(*)::int AS n FROM instrument_pillars")).rows[0].n
+    ).toBe(5);
+  });
+});
+
+describe("schema-version downgrade guard", () => {
+  let tmp: string;
+
+  beforeAll(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "titleix-downgrade-"));
+  });
+
+  afterAll(() => {
+    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("refuses a post-Phase-5 database with a pre-Phase-5 migration set and changes nothing", async () => {
+    const pg = new PGlite();
+    try {
+      await applyCheckedInMigrations(pg, MIGRATIONS_DIR);
+      const before = await pg.query<{ name: string }>(
+        "SELECT name FROM _local_migrations ORDER BY name"
+      );
+
+      const olderBinary = path.join(tmp, "pre-phase5");
+      copyMigrationsThrough(olderBinary, TITLE_VI_VII_MIGRATION);
+
+      const attempt = applyCheckedInMigrations(pg, olderBinary);
+      await expect(attempt).rejects.toBeInstanceOf(SchemaDowngradeError);
+      await expect(attempt).rejects.toMatchObject({
+        unknownMigrations: [DROP_LEGACY_TRIAGE_MIGRATION],
+        newestKnownMigration: TITLE_VI_VII_MIGRATION,
+      });
+      await expect(attempt).rejects.toThrow(/install the latest version of the desktop app/i);
+
+      const after = await pg.query<{ name: string }>(
+        "SELECT name FROM _local_migrations ORDER BY name"
+      );
+      expect(after.rows).toEqual(before.rows);
+      expect(await columnNames(pg, "instruments")).not.toContain("triage_status");
+    } finally {
+      await pg.close();
+    }
+  }, 120_000);
+
+  it("lets the same binary reopen its own database (no-op)", async () => {
+    const pg = new PGlite();
+    try {
+      await applyCheckedInMigrations(pg, MIGRATIONS_DIR);
+      await expect(applyCheckedInMigrations(pg, MIGRATIONS_DIR)).resolves.toEqual([]);
+    } finally {
+      await pg.close();
+    }
+  }, 120_000);
 });

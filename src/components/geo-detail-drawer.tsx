@@ -16,8 +16,9 @@ import {
   formatGeoValue,
   type GeoStateRow,
   type GeoStateSummary,
-} from "@/lib/geo/queries";
+} from "@/lib/geo/format";
 import type { CustomOverlay, CustomOverlayRow } from "@/lib/geo/custom-overlay";
+import { LongitudinalTrendToggle } from "@/components/longitudinal-series";
 import type { GeoShape } from "@/lib/geo/us-states-svg";
 import type { HeatmapSummary } from "@/types";
 
@@ -138,6 +139,12 @@ export function GeoDetailBody({
             {geoSummary.frozenBadge ? ` ${geoSummary.frozenBadge}.` : ""}
             {geoSummary.dataset.isCommunityMirror ? " Community mirror of the original source." : ""}
           </p>
+          <LongitudinalTrendToggle
+            key={`${geoSummary.dataset.id}|${geoSummary.metric.code}|${shape.geoId}`}
+            datasetKey={geoSummary.dataset.id}
+            metricCode={geoSummary.metric.code}
+            geoid={shape.geoId}
+          />
         </section>
       )}
 

@@ -229,7 +229,9 @@ describe("PGlite local database bootstrap (migrations + seed + local session)", 
           SELECT i.jurisdiction_id, COUNT(DISTINCT iit.issue_tag_id) AS tag_count
           FROM instrument_issue_tags iit
           JOIN instruments i ON i.id = iit.instrument_id
-          WHERE i.triage_status = 'RELEVANT'
+          JOIN instrument_pillars ip
+            ON ip.instrument_id = i.id AND ip.pillar_id = 'title_ix'
+          WHERE ip.triage_status = 'RELEVANT'
           GROUP BY i.jurisdiction_id
         `;
         expect(rawTagCounts.length).toBeGreaterThan(0);
@@ -237,7 +239,9 @@ describe("PGlite local database bootstrap (migrations + seed + local session)", 
         await handle.close();
       }
     },
-    20_000
+    // Full migrate + first-run seed; matches other PGlite bootstrap tests'
+    // headroom so it does not time out when the suite runs in parallel.
+    60_000
   );
 
   it("ships pg_trgm and unaccent tar.gz bundles next to @electric-sql/pglite", () => {

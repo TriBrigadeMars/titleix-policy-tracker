@@ -478,7 +478,7 @@ describe("public heatmap page", () => {
   it("still renders the heatmap with no session", async () => {
     auth.mockResolvedValue(null);
 
-    const tree = await HeatmapPage();
+    const tree = await HeatmapPage({});
 
     expect(findByType(tree, StateHeatmap)).not.toBeNull();
     expect(findByType(tree, PublicReadOnlyNote)).not.toBeNull();
@@ -487,7 +487,7 @@ describe("public heatmap page", () => {
   it("hides the public note for a signed-in user", async () => {
     auth.mockResolvedValue(EDITOR_SESSION);
 
-    const tree = await HeatmapPage();
+    const tree = await HeatmapPage({});
 
     expect(findByType(tree, StateHeatmap)).not.toBeNull();
     expect(findByType(tree, PublicReadOnlyNote)).toBeNull();

@@ -52,7 +52,11 @@ import {
   windowOpenDecision,
 } from "./security";
 import { resolveInitialBounds, type WindowBounds } from "./window-state";
-import { describeSkipReason } from "./update-policy";
+import {
+  describeSchemaDowngrade,
+  describeSkipReason,
+  parseSchemaDowngradeStartupError,
+} from "./update-policy";
 import { initAutoUpdates, resolveUpdatePlan } from "./updater";
 import { listSystemFonts } from "./system-fonts";
 
@@ -785,12 +789,26 @@ if (gotSingleInstanceLock) {
         console.error("Failed to start local server:", err);
         registerAppearanceIpcHandlers();
     createMainWindow();
+        // A database last opened by a newer build is refused by the local
+        // server (schema-downgrade guard); tell the user to upgrade rather
+        // than to check permissions.
+        const downgrade = parseSchemaDowngradeStartupError(
+          err instanceof Error ? err.message : String(err)
+        );
         if (mainWindow && !mainWindow.isDestroyed()) {
-          renderFatalErrorCard(
-            mainWindow,
-            "Local Database Startup Error",
-            "Could not initialize the local Title IX database or runtime socket. Verify permissions on $XDG_DATA_HOME/titleix-policy-tracker and $XDG_RUNTIME_DIR."
-          );
+          if (downgrade) {
+            renderFatalErrorCard(
+              mainWindow,
+              "Please Update the Desktop App",
+              describeSchemaDowngrade(downgrade)
+            );
+          } else {
+            renderFatalErrorCard(
+              mainWindow,
+              "Local Database Startup Error",
+              "Could not initialize the local Title IX database or runtime socket. Verify permissions on $XDG_DATA_HOME/titleix-policy-tracker and $XDG_RUNTIME_DIR."
+            );
+          }
         }
         return;
       }

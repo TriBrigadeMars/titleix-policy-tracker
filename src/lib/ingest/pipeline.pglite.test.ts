@@ -116,7 +116,7 @@ describe("upsertInstruments pillar rows (PGlite)", () => {
     expect(ix).toMatchObject({ triageStatus: "RELEVANT", stance: "PROTECTIVE" });
   });
 
-  it("seeds a new title_ix row from the legacy Title IX columns", async () => {
+  it("creates a new title_ix row as UNREVIEWED for a pillar-less instrument", async () => {
     await db.instrument.create({
       data: {
         jurisdictionId: "j-us",
@@ -126,8 +126,6 @@ describe("upsertInstruments pillar rows (PGlite)", () => {
         status: "PASSED",
         source: "test",
         sourceId: "HR-LEGACY",
-        triageStatus: "RELEVANT",
-        relevanceConfidence: 70,
       },
     });
     await upsertInstruments([raw("HR-LEGACY", "Title IX athletics eligibility")], {
@@ -135,11 +133,11 @@ describe("upsertInstruments pillar rows (PGlite)", () => {
     });
     const inst = await pillarRows("HR-LEGACY");
     expect(inst.pillars.map((p) => [p.pillarId, p.triageStatus, p.relevanceConfidence])).toEqual([
-      ["title_ix", "RELEVANT", 70],
+      ["title_ix", "UNREVIEWED", null],
     ]);
   });
 
-  it("keeps a decided legacy Title IX row when only another pillar matches", async () => {
+  it("keeps an existing Title IX decision when only another pillar matches", async () => {
     await db.instrument.create({
       data: {
         jurisdictionId: "j-us",
@@ -149,7 +147,7 @@ describe("upsertInstruments pillar rows (PGlite)", () => {
         status: "PASSED",
         source: "test",
         sourceId: "HR-LEGACY-7",
-        triageStatus: "NOT_RELEVANT",
+        pillars: { create: [{ pillarId: "title_ix", triageStatus: "NOT_RELEVANT" }] },
       },
     });
     await upsertInstruments([raw("HR-LEGACY-7", "Title VII employment discrimination")], {
@@ -158,6 +156,27 @@ describe("upsertInstruments pillar rows (PGlite)", () => {
     const inst = await pillarRows("HR-LEGACY-7");
     expect(inst.pillars.map((p) => [p.pillarId, p.triageStatus])).toEqual([
       ["title_ix", "NOT_RELEVANT"],
+      ["title_vii", "UNREVIEWED"],
+    ]);
+  });
+
+  it("lets a pillar-less unreviewed row leave the Title IX queue when only another pillar matches", async () => {
+    await db.instrument.create({
+      data: {
+        jurisdictionId: "j-us",
+        type: "BILL",
+        identifier: "HR-IMPLICIT-7",
+        title: "old",
+        status: "PASSED",
+        source: "test",
+        sourceId: "HR-IMPLICIT-7",
+      },
+    });
+    await upsertInstruments([raw("HR-IMPLICIT-7", "Title VII employment discrimination")], {
+      enabledPillars: ALL,
+    });
+    const inst = await pillarRows("HR-IMPLICIT-7");
+    expect(inst.pillars.map((p) => [p.pillarId, p.triageStatus])).toEqual([
       ["title_vii", "UNREVIEWED"],
     ]);
   });

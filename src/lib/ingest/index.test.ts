@@ -175,11 +175,13 @@ describe("upsertInstruments", () => {
       expect(call.update).toHaveProperty("status", "PASSED");
     });
 
-    it("defaults triage to UNREVIEWED on create and omits confidence", async () => {
+    it("never writes triage to the instrument (it lives on InstrumentPillar)", async () => {
       await upsertInstruments([usRow]);
       const call = upsert.mock.calls[0][0];
-      expect(call.create.triageStatus).toBe("UNREVIEWED");
+      expect(call.create).not.toHaveProperty("triageStatus");
       expect(call.create).not.toHaveProperty("relevanceConfidence");
+      expect(call.update).not.toHaveProperty("triageStatus");
+      expect(call.update).not.toHaveProperty("relevanceConfidence");
     });
 
   it("skips rows whose jurisdiction code is not in the database", async () => {

@@ -135,9 +135,10 @@ describe("PATCH /api/instruments/[id] per pillar (PGlite)", () => {
       where: { id: inst.id },
       include: { issueTags: true },
     });
-    // Legacy columns follow Title IX only.
-    expect(fresh.triageStatus).toBe("RELEVANT");
-    expect(fresh.relevanceConfidence).toBe(80);
+    // Triage lives only on the pillar rows; the instrument has no legacy columns.
+    expect(fresh).not.toHaveProperty("triageStatus");
+    expect(fresh).not.toHaveProperty("relevanceConfidence");
+    expect(rows.find((r) => r.pillarId === "title_ix")?.relevanceConfidence).toBe(80);
     expect(fresh.settings).toEqual(["employment"]);
     expect(fresh.issueTags.map((t) => t.issueTagId).sort()).toEqual([ixTagA, viiTag].sort());
   });
@@ -168,7 +169,7 @@ describe("PATCH /api/instruments/[id] per pillar (PGlite)", () => {
     expect(await db.instrumentPillar.count({ where: { instrumentId: inst.id } })).toBe(0);
   });
 
-  it("preserves a legacy Title IX decision when another pillar is triaged first", async () => {
+  it("keeps a pillar-less row in the Title IX queue when another pillar is triaged first", async () => {
     const inst = await db.instrument.create({
       data: {
         jurisdictionId,
@@ -176,15 +177,31 @@ describe("PATCH /api/instruments/[id] per pillar (PGlite)", () => {
         identifier: "HB-LEGACY",
         title: "HB-LEGACY",
         status: "PASSED",
-        triageStatus: "RELEVANT",
-        relevanceConfidence: 60,
+        stance: "PROTECTIVE",
       },
     });
     await patchReq(inst.id, { pillarId: "ada_504", triageStatus: "RELEVANT", issueTagIds: [] });
     const ix = await db.instrumentPillar.findUnique({
       where: { instrumentId_pillarId: { instrumentId: inst.id, pillarId: "title_ix" } },
     });
-    expect(ix).toMatchObject({ triageStatus: "RELEVANT", relevanceConfidence: 60 });
+    // The implicit Title IX UNREVIEWED state is materialised, with the instrument's stance.
+    expect(ix).toMatchObject({
+      triageStatus: "UNREVIEWED",
+      relevanceConfidence: null,
+      stance: "PROTECTIVE",
+    });
+  });
+
+  it("materialises the implicit Title IX row only once", async () => {
+    const inst = await makeInstrument("HB-MANAGED");
+    await patchReq(inst.id, { pillarId: "title_vii", triageStatus: "RELEVANT", issueTagIds: [] });
+    await patchReq(inst.id, { pillarId: "ada_504", triageStatus: "RELEVANT", issueTagIds: [] });
+    const rows = await db.instrumentPillar.findMany({
+      where: { instrumentId: inst.id },
+      orderBy: { pillarId: "asc" },
+    });
+    expect(rows.map((r) => r.pillarId)).toEqual(["ada_504", "title_ix", "title_vii"]);
+    expect(rows.find((r) => r.pillarId === "title_ix")?.triageStatus).toBe("UNREVIEWED");
   });
 
   it("isolates triage queues and comparison reads per pillar", async () => {
@@ -251,7 +268,7 @@ describe("POST /api/instruments (PGlite)", () => {
       ["title_ix", "RELEVANT"],
     ]);
     const inst = await db.instrument.findUniqueOrThrow({ where: { id: body.id } });
-    expect(inst.triageStatus).toBe("RELEVANT");
+    expect(inst).not.toHaveProperty("triageStatus");
     expect(inst.settings).toEqual(["postsec"]);
     expect(inst.commentsCloseAt?.toISOString()).toBe("2027-02-01T00:00:00.000Z");
   });

@@ -115,7 +115,7 @@ export default async function HeatmapPage({
   searchParams,
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
-} = {}) {
+}) {
   // The heatmap is read-only for everyone: the session decides whether to
   // explain that to a signed-out visitor and clamps `rv`. No editor controls.
   const session = await auth();

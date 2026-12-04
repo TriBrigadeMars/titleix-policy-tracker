@@ -9,6 +9,10 @@ import { PrismaPGlite } from "pglite-prisma-adapter";
 import { Prisma, PrismaClient } from "@prisma/client";
 import demoCorpusJson from "../../../prisma/fixtures/demo-corpus.json";
 import { seedCatalogAndCorpus, type DemoCorpus } from "../seed-catalog";
+import {
+  SchemaDowngradeError,
+  evaluateSchemaCompatibility,
+} from "../../../electron/update-policy";
 import { ensurePrivateDir, resolveDataDir } from "./paths";
 
 export const LOCAL_ADMIN_EMAIL = "local@titleix.local";
@@ -129,6 +133,11 @@ function resolveDefaultMigrationsDir(): string {
  * Apply checked-in `prisma/migrations/<timestamp_name>/migration.sql` files in
  * lexical order against PGlite. Tracks applied migrations in
  * `_local_migrations` so restarts only apply newly shipped migrations.
+ *
+ * Refuses (with {@link SchemaDowngradeError}, before applying anything) a
+ * database that records a migration this build does not ship: it was opened
+ * by a newer build, and this build's Prisma client may reference columns that
+ * newer migrations dropped. See `evaluateSchemaCompatibility`.
  */
 export async function applyCheckedInMigrations(
   pg: PGlite,
@@ -151,6 +160,14 @@ export async function applyCheckedInMigrations(
     .filter((d) => d.isDirectory())
     .map((d) => d.name)
     .sort();
+
+  const compatibility = evaluateSchemaCompatibility(applied, entries);
+  if (compatibility.kind === "DATABASE_NEWER") {
+    throw new SchemaDowngradeError(
+      compatibility.unknownMigrations,
+      compatibility.newestKnownMigration
+    );
+  }
 
   const newlyApplied: string[] = [];
 

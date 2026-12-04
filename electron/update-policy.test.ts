@@ -1,8 +1,18 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import * as yaml from "js-yaml";
 import {
   DEFAULT_UPDATE_CHANNEL,
+  SCHEMA_DOWNGRADE_EXIT_CODE,
+  SCHEMA_DOWNGRADE_MARKER,
+  SchemaDowngradeError,
+  describeSchemaDowngrade,
   describeSkipReason,
+  evaluateSchemaCompatibility,
+  formatSchemaDowngradeReport,
+  parseSchemaDowngradeReport,
+  parseSchemaDowngradeStartupError,
   normalisePublisherNames,
   parseUpdateConfig,
   planUpdate,
@@ -270,5 +280,262 @@ describe("shouldOfferUpdate", () => {
       throw new Error("unparseable");
     };
     expect(shouldOfferUpdate("not-a-version", "also-not", explosion)).toBe(false);
+  });
+});
+
+describe("schema-version downgrade guard", () => {
+  const KNOWN = [
+    "20260918000000_init",
+    "20261203050000_activate_title_vii_and_title_vi",
+    "20261203010000_multi_pillar_and_views",
+  ];
+  const DROP_LEGACY = "20261203060000_drop_legacy_instrument_triage";
+
+  describe("evaluateSchemaCompatibility", () => {
+    it("is compatible with an empty database and lists every known migration as pending, sorted", () => {
+      expect(evaluateSchemaCompatibility([], KNOWN)).toEqual({
+        kind: "COMPATIBLE",
+        pending: [
+          "20260918000000_init",
+          "20261203010000_multi_pillar_and_views",
+          "20261203050000_activate_title_vii_and_title_vi",
+        ],
+      });
+    });
+
+    it("is compatible when the database is behind the binary (normal upgrade)", () => {
+      expect(evaluateSchemaCompatibility(["20260918000000_init"], KNOWN)).toEqual({
+        kind: "COMPATIBLE",
+        pending: [
+          "20261203010000_multi_pillar_and_views",
+          "20261203050000_activate_title_vii_and_title_vi",
+        ],
+      });
+    });
+
+    it("is compatible with nothing pending when the database matches the binary", () => {
+      expect(evaluateSchemaCompatibility(KNOWN, KNOWN)).toEqual({
+        kind: "COMPATIBLE",
+        pending: [],
+      });
+    });
+
+    it("refuses a post-Phase-5 database opened by a pre-Phase-5 binary", () => {
+      expect(evaluateSchemaCompatibility([...KNOWN, DROP_LEGACY], KNOWN)).toEqual({
+        kind: "DATABASE_NEWER",
+        unknownMigrations: [DROP_LEGACY],
+        newestKnownMigration: "20261203050000_activate_title_vii_and_title_vi",
+      });
+    });
+
+    it("refuses an unknown migration even when it sorts before the newest known one", () => {
+      const result = evaluateSchemaCompatibility(
+        [...KNOWN, "20261001000000_hotfix_from_newer_build"],
+        KNOWN,
+      );
+      expect(result.kind).toBe("DATABASE_NEWER");
+      expect(result.kind === "DATABASE_NEWER" && result.unknownMigrations).toEqual([
+        "20261001000000_hotfix_from_newer_build",
+      ]);
+    });
+
+    it("reports every unknown migration, sorted and de-duplicated", () => {
+      const result = evaluateSchemaCompatibility(
+        ["z_later", DROP_LEGACY, DROP_LEGACY, "20260918000000_init"],
+        KNOWN,
+      );
+      expect(result).toEqual({
+        kind: "DATABASE_NEWER",
+        unknownMigrations: [DROP_LEGACY, "z_later"],
+        newestKnownMigration: "20261203050000_activate_title_vii_and_title_vi",
+      });
+    });
+
+    it("refuses any applied migration when the binary ships none", () => {
+      expect(evaluateSchemaCompatibility(["20260918000000_init"], [])).toEqual({
+        kind: "DATABASE_NEWER",
+        unknownMigrations: ["20260918000000_init"],
+        newestKnownMigration: null,
+      });
+    });
+
+    it("accepts any iterable (e.g. the Set read from _local_migrations)", () => {
+      expect(
+        evaluateSchemaCompatibility(new Set(KNOWN), new Set(KNOWN)).kind,
+      ).toBe("COMPATIBLE");
+    });
+
+    it("knows the current checked-in migrations, including the Phase 5 drop", () => {
+      const dir = path.resolve(process.cwd(), "prisma", "migrations");
+      const shipped = fs
+        .readdirSync(dir, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name);
+      expect(shipped).toContain(DROP_LEGACY);
+      expect(evaluateSchemaCompatibility(shipped, shipped).kind).toBe("COMPATIBLE");
+      // A binary built before Phase 5 must refuse the database this build writes.
+      const prePhase5 = shipped.filter((name) => name !== DROP_LEGACY);
+      expect(evaluateSchemaCompatibility(shipped, prePhase5)).toMatchObject({
+        kind: "DATABASE_NEWER",
+        unknownMigrations: [DROP_LEGACY],
+      });
+    });
+  });
+
+  describe("user-facing messaging", () => {
+    it("tells the user to upgrade the desktop app and that data was not changed", () => {
+      const message = describeSchemaDowngrade([DROP_LEGACY]);
+      expect(message).toMatch(/newer version of this app/);
+      expect(message).toMatch(/install the latest version of the desktop app/i);
+      expect(message).toMatch(/has not been changed/);
+      expect(message).toContain(DROP_LEGACY);
+    });
+
+    it("still gives the upgrade instruction without migration names", () => {
+      const message = describeSchemaDowngrade([]);
+      expect(message).toMatch(/install the latest version/i);
+      expect(message).not.toContain("()");
+    });
+  });
+
+  describe("stderr report round-trip", () => {
+    it("formats a single marker line that parses back to the same names", () => {
+      const line = formatSchemaDowngradeReport([DROP_LEGACY, "z_later"]);
+      expect(line.startsWith(SCHEMA_DOWNGRADE_MARKER)).toBe(true);
+      expect(line).not.toContain("\n");
+      expect(parseSchemaDowngradeReport(line)).toEqual([DROP_LEGACY, "z_later"]);
+    });
+
+    it("finds the report inside a shell startup error carrying a stderr tail", () => {
+      const message =
+        "Local server exited prematurely (code=78, signal=null): some log\n" +
+        `${formatSchemaDowngradeReport([DROP_LEGACY])}\n`;
+      expect(parseSchemaDowngradeReport(message)).toEqual([DROP_LEGACY]);
+    });
+
+    it("returns null when there is no report", () => {
+      expect(parseSchemaDowngradeReport(undefined)).toBeNull();
+      expect(parseSchemaDowngradeReport(null)).toBeNull();
+      expect(parseSchemaDowngradeReport("")).toBeNull();
+      expect(
+        parseSchemaDowngradeReport("Local server exited prematurely (code=1): EACCES"),
+      ).toBeNull();
+    });
+
+    it("treats a marker with a missing or malformed payload as a downgrade with no names", () => {
+      expect(parseSchemaDowngradeReport(SCHEMA_DOWNGRADE_MARKER)).toEqual([]);
+      expect(parseSchemaDowngradeReport(`${SCHEMA_DOWNGRADE_MARKER} {not json}`)).toEqual([]);
+      expect(
+        parseSchemaDowngradeReport(`${SCHEMA_DOWNGRADE_MARKER} {"unknownMigrations":"x"}`),
+      ).toEqual([]);
+      expect(
+        parseSchemaDowngradeReport(
+          `${SCHEMA_DOWNGRADE_MARKER} {"unknownMigrations":["a",1,null,"b"]}`,
+        ),
+      ).toEqual(["a", "b"]);
+    });
+
+    it("parses through CRLF, wrapping newlines, and surrounding log noise", () => {
+      const report = formatSchemaDowngradeReport([DROP_LEGACY]);
+      const crlfWrapped =
+        "Local server exited prematurely (code=78, signal=null):\r\n" +
+        `${report}\r\n` +
+        "[local-server] leftover line\r\n";
+      expect(parseSchemaDowngradeReport(crlfWrapped)).toEqual([DROP_LEGACY]);
+
+      const jsonOnNextLine = `${SCHEMA_DOWNGRADE_MARKER}\r\n${JSON.stringify({
+        unknownMigrations: [DROP_LEGACY],
+      })}`;
+      expect(parseSchemaDowngradeReport(jsonOnNextLine)).toEqual([DROP_LEGACY]);
+
+      const noisy =
+        "pglog: extension pg_trgm loaded\n" +
+        `note: ${report}\n` +
+        `{"unrelated":true}\n`;
+      expect(parseSchemaDowngradeReport(noisy)).toEqual([DROP_LEGACY]);
+    });
+
+    it("does not treat a longer identifier or unrelated JSON as a report", () => {
+      expect(parseSchemaDowngradeReport(`${SCHEMA_DOWNGRADE_MARKER}_CHECK failed`)).toBeNull();
+      expect(parseSchemaDowngradeReport(`NOT_${SCHEMA_DOWNGRADE_MARKER}`)).toBeNull();
+      expect(
+        parseSchemaDowngradeReport(
+          `${SCHEMA_DOWNGRADE_MARKER}_V2 {"unknownMigrations":["should-not-parse"]}`,
+        ),
+      ).toBeNull();
+    });
+
+    it("prefers a later well-formed report over an earlier malformed marker line", () => {
+      const text =
+        `${SCHEMA_DOWNGRADE_MARKER} {not json}\n` +
+        `${formatSchemaDowngradeReport([DROP_LEGACY])}\n`;
+      expect(parseSchemaDowngradeReport(text)).toEqual([DROP_LEGACY]);
+    });
+
+    it("uses reserved exit code 78 when stderr truncation loses the marker", () => {
+      const report = formatSchemaDowngradeReport([DROP_LEGACY]);
+      expect(
+        parseSchemaDowngradeStartupError(
+          `Local server exited prematurely (code=78, signal=null): ${report}`,
+        ),
+      ).toEqual([DROP_LEGACY]);
+      expect(
+        parseSchemaDowngradeStartupError(
+          "Local server exited prematurely (code=78, signal=null): TITLEIX_SCHEMA_DOWNGR",
+        ),
+      ).toEqual([]);
+      expect(parseSchemaDowngradeStartupError("child failed with exit code: 78")).toEqual([]);
+    });
+
+    it("does not infer a downgrade from other or partially matching exit codes", () => {
+      expect(
+        parseSchemaDowngradeStartupError("Local server exited prematurely (code=1)"),
+      ).toBeNull();
+      expect(
+        parseSchemaDowngradeStartupError("Local server exited prematurely (code=780)"),
+      ).toBeNull();
+      expect(parseSchemaDowngradeStartupError("notcode=78")).toBeNull();
+    });
+  });
+
+  describe("SchemaDowngradeError", () => {
+    it("carries the names and a parseable, user-readable message", () => {
+      const err = new SchemaDowngradeError([DROP_LEGACY], "20261203050000_x");
+      expect(err).toBeInstanceOf(Error);
+      expect(err.name).toBe("SchemaDowngradeError");
+      expect(err.unknownMigrations).toEqual([DROP_LEGACY]);
+      expect(err.newestKnownMigration).toBe("20261203050000_x");
+      expect(parseSchemaDowngradeReport(err.message)).toEqual([DROP_LEGACY]);
+      expect(err.message).toContain(describeSchemaDowngrade([DROP_LEGACY]));
+    });
+  });
+
+  describe("packaged local server (scripts/local-server-entry.cjs) stays in sync", () => {
+    const source = fs.readFileSync(
+      path.resolve(process.cwd(), "scripts", "local-server-entry.cjs"),
+      "utf8",
+    );
+
+    it("uses the same marker and exit code", () => {
+      expect(source).toContain(`const SCHEMA_DOWNGRADE_MARKER = "${SCHEMA_DOWNGRADE_MARKER}";`);
+      expect(source).toContain(
+        `const SCHEMA_DOWNGRADE_EXIT_CODE = ${SCHEMA_DOWNGRADE_EXIT_CODE};`,
+      );
+    });
+
+    it("checks for unknown applied migrations before applying any", () => {
+      const guard = source.indexOf("throw new SchemaDowngradeError(unknownMigrations)");
+      const applyLoop = source.indexOf("for (const dirName of dirs)");
+      expect(guard).toBeGreaterThan(0);
+      expect(applyLoop).toBeGreaterThan(guard);
+      expect(source).toContain("process.exit(SCHEMA_DOWNGRADE_EXIT_CODE)");
+      expect(source).toMatch(/const known = \[\.\.\.new Set\(dirs\)\]\.sort\(\)/);
+    });
+
+    it("flushes the stderr report before exiting", () => {
+      expect(source).toMatch(
+        /process\.stderr\.write\([\s\S]+?,\s*\(\)\s*=>\s*\{\s*process\.exit\(SCHEMA_DOWNGRADE_EXIT_CODE\);\s*\}\s*\)/,
+      );
+    });
   });
 });

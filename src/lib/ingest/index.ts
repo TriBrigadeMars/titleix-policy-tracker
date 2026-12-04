@@ -1,7 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/db";
-import { DEFAULT_PILLAR_ID, preserveLegacyTitleIxTriage } from "@/lib/triage";
 import type { Instrument } from "@/types";
 import {
   CITATION_SCORE,
@@ -148,7 +147,6 @@ function upsertOperation(
       identifier: row.identifier,
       title: row.title,
       status: row.status,
-      triageStatus: "UNREVIEWED",
       source: row.source ?? null,
       sourceId: row.sourceId ?? null,
       introducedAt,
@@ -167,26 +165,22 @@ function upsertOperation(
 /**
  * Record machine-owned match data for each matched pillar. Editor-owned
  * fields (`triageStatus`, `relevanceConfidence`, `stance`) are written only
- * when the row is first created and are never touched on update, so an
- * editor's RELEVANT / NOT_RELEVANT survives every re-ingest. A new `title_ix`
- * row starts from the legacy Title IX columns so a pre-pillar decision is
- * carried over rather than reset.
+ * when the row is first created (as UNREVIEWED / no confidence / UNCODED) and
+ * are never touched on update, so an editor's RELEVANT / NOT_RELEVANT
+ * survives every re-ingest.
+ *
+ * An instrument with no pillar rows is implicitly Title IX UNREVIEWED. When
+ * ingest gives it only non-Title-IX matches it becomes pillar-managed and
+ * leaves the Title IX queue: an unreviewed row that no longer matches Title IX
+ * rules does not need to stay there.
  */
 async function upsertPillarRows(
   tx: Prisma.TransactionClient,
-  instrument: {
-    id: string;
-    triageStatus: Prisma.InstrumentGetPayload<object>["triageStatus"];
-    relevanceConfidence: number | null;
-  },
+  instrument: { id: string },
   matches: readonly PillarMatch[]
 ): Promise<void> {
   if (matches.length === 0) return;
-  if (!matches.some((m) => m.pillarId === DEFAULT_PILLAR_ID)) {
-    await preserveLegacyTitleIxTriage(tx, instrument, { onlyDecided: true });
-  }
   for (const match of matches) {
-    const isTitleIx = match.pillarId === DEFAULT_PILLAR_ID;
     await tx.instrumentPillar.upsert({
       where: {
         instrumentId_pillarId: { instrumentId: instrument.id, pillarId: match.pillarId },
@@ -194,8 +188,8 @@ async function upsertPillarRows(
       create: {
         instrumentId: instrument.id,
         pillarId: match.pillarId,
-        triageStatus: isTitleIx ? instrument.triageStatus : "UNREVIEWED",
-        relevanceConfidence: isTitleIx ? instrument.relevanceConfidence : null,
+        triageStatus: "UNREVIEWED",
+        relevanceConfidence: null,
         matchScore: match.score,
         matchedTerms: [...match.terms],
       },
@@ -217,8 +211,8 @@ async function upsertPillarRows(
  * owns `status`: it is the source-of-record lifecycle state and is refreshed
  * every time, so a bill that advanced upstream is not frozen locally. There is
  * no editorial status override in the product, so no override layer is needed.
- * Editor-owned triage fields (triageStatus, relevanceConfidence) are never
- * touched on update. Rows whose jurisdiction code is not in the database are
+ * Editor-owned per-pillar triage fields on `InstrumentPillar` (triageStatus,
+ * relevanceConfidence, stance) are never touched on update. Rows whose jurisdiction code is not in the database are
  * skipped.
  *
  * Writes are batched into {@link INGEST_CHUNK_SIZE}-row `$transaction`s, and

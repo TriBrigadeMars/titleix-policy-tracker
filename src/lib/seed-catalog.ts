@@ -592,8 +592,6 @@ export async function seedDemoCorpus(
         identifier: row.identifier,
         title: row.title,
         status: row.status,
-        triageStatus: row.triageStatus,
-        relevanceConfidence: row.relevanceConfidence,
         source: row.source,
         sourceId: row.sourceId,
         sourceUrl: row.sourceUrl,

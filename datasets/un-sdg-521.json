@@ -1,0 +1,34 @@
+{
+  "slug": "un-sdg-521",
+  "name": "UN SDG indicator 5.2.1: intimate partner violence against women (country estimates)",
+  "sourceAgency": "United Nations Statistics Division, SDG Global Database (custodians: UN Women and WHO)",
+  "sourceUrl": "https://unstats.un.org/sdgapi/v1/sdg/Indicator/Data?indicator=5.2.1",
+  "license": "UN SDG Global Database terms of use; redistribution terms not yet verified",
+  "redistributable": false,
+  "description": "Country-level SDG indicator 5.2.1: proportion of ever-partnered women and girls aged 15 and older subjected to violence by a current or former intimate partner in the previous 12 months, from the UNSD SDG API. Stored at COUNTRY scale only, keyed by ISO 3166-1 alpha-3 (resolved from the M49 geoAreaCode).",
+  "defaultScale": "COUNTRY",
+  "pillars": [
+    "title_ix"
+  ],
+  "metrics": [
+    {
+      "code": "sdg521_ipv_past12m",
+      "label": "Ever-partnered women and girls (15+) subjected to intimate partner violence in the previous 12 months",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": true,
+      "interpretation": "National survey prevalence estimate. Country estimates come from different survey years, instruments and age bands; compare countries only within this source and only where the stated uncertainty bounds do not overlap. COUNTRY scale only: never join, rank or map this alongside US state, county, tract, district or campus metrics. Blank, suppressed and malformed cells, values outside 0-100 and bounds inconsistent with the estimate are stored as NULL, never 0.",
+      "description": "Each country keeps its most recent available year unless a year is pinned. Rows for regional or global aggregates (M49 region codes) are skipped.",
+      "isDefault": true,
+      "sourceColumn": "VC_VAW_MARR"
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "Rows come from the UNSD SDG API (Indicator/Data for 5.2.1, paged; downloaded through safeFetch from unstats.un.org only, with redirects disabled) or from a local JSON/CSV fixture with the same field names. The metric's sourceColumn is the default SDG series code and can be overridden through `seriesMap`; the default age filter is \"15+\" and can be changed through `age`. Verify the series code, the age dimension label and the API paging parameters against the live API before scheduling runs.",
+  "release": {
+    "label": "latest",
+    "vintage": "latest",
+    "releasedAt": null
+  }
+}

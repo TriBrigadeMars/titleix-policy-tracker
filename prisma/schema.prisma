@@ -233,7 +233,6 @@ model Instrument {
   identifier          String // bill number, CFR cite, chapter, etc.
   title               String
   status              InstrumentStatus
-  triageStatus        TriageStatus     @default(UNREVIEWED) @map("triage_status")
   source              String?          @map("source")
   sourceId            String?          @map("source_id")
   introducedAt        DateTime?        @map("introduced_at")
@@ -242,7 +241,6 @@ model Instrument {
   sourceUrl           String?          @map("source_url")
   rawSummary          String?          @map("raw_summary") // from API, unverified
   lastCheckedAt       DateTime?        @map("last_checked_at")
-  relevanceConfidence Int?             @map("relevance_confidence") // 0-100
   /// Settings the instrument reaches: "k12", "postsec", "employment".
   settings            String[]         @default([])
   commentsCloseAt     DateTime?        @map("comments_close_at")
@@ -259,7 +257,6 @@ model Instrument {
   @@unique([jurisdictionId, type, identifier])
   @@unique([source, sourceId])
   @@index([jurisdictionId, status])
-  @@index([triageStatus, status])
   @@index([type])
   @@index([lastCheckedAt])
   @@map("instruments")

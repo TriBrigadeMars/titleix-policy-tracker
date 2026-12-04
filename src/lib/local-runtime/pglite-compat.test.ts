@@ -189,7 +189,6 @@ describe("PGlite + pglite-prisma-adapter compatibility", () => {
         identifier: "HB-COMPAT-1",
         title: "Kept bill",
         status: "PROPOSED",
-        triageStatus: "RELEVANT",
       },
     });
     await db.prisma.instrument.create({
@@ -199,7 +198,6 @@ describe("PGlite + pglite-prisma-adapter compatibility", () => {
         identifier: "CRS-COMPAT-1",
         title: "Dropped statute",
         status: "PASSED",
-        triageStatus: "RELEVANT",
       },
     });
 
@@ -210,7 +208,7 @@ describe("PGlite + pglite-prisma-adapter compatibility", () => {
       SELECT i.id
       FROM instruments i
       WHERE ${where}
-        AND i.triage_status::text IN ('RELEVANT', 'UNREVIEWED')
+        AND i.stance::text IN ('UNCODED', 'PROTECTIVE')
     `;
     expect(rows.map((r) => r.id)).toEqual([kept.id]);
   });

@@ -52,8 +52,8 @@ function toDate(value: string | null | undefined): Date | null {
 
 /**
  * Manual instrument entry (EDITOR). Creates one `InstrumentPillar` row per
- * requested pillar (default Title IX). The legacy Title IX columns mirror the
- * `title_ix` row when Title IX is among the pillars.
+ * requested pillar (default Title IX); triage lives only on those rows.
+ * `Instrument.stance` mirrors the Title IX stance when Title IX is among them.
  */
 export async function POST(request: Request) {
   const guard = await requireRole("EDITOR");
@@ -110,9 +110,6 @@ export async function POST(request: Request) {
           effectiveAt: toDate(input.effectiveAt),
           commentsCloseAt: toDate(input.commentsCloseAt),
           settings: input.settings ?? [],
-          // Legacy Title IX columns (dropped in Phase 5).
-          triageStatus: includesTitleIx ? triageStatus : "UNREVIEWED",
-          relevanceConfidence: includesTitleIx ? relevanceConfidence : null,
           ...(includesTitleIx && input.stance ? { stance: input.stance } : {}),
           pillars: {
             create: pillarIds.map((pillarId) => ({

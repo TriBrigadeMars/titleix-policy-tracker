@@ -20,7 +20,7 @@ import {
   readMapTokensFromCss,
   type MapPalette,
 } from "@/lib/appearance/map-palettes";
-import { formatCi, formatGeoValue } from "@/lib/geo/queries";
+import { formatCi, formatGeoValue } from "@/lib/geo/format";
 import type { DrilldownUnit, GeoDrilldown } from "@/lib/geo/bivariate";
 
 // ── Pure helpers (exported for tests and the client map) ────────────────

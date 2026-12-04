@@ -21,14 +21,16 @@ import {
   TERTILE_LABELS,
   bivariateIndex,
   type Baseline,
-  type BivariateCell,
   type BivariateCode,
-  type BivariateGridCell,
-  type BivariateOptions,
-  type BivariateResponse,
-  type BivariateScatterPoint,
+} from "@/lib/geo/bivariate-types";
+import type {
+  BivariateCell,
+  BivariateGridCell,
+  BivariateOptions,
+  BivariateResponse,
+  BivariateScatterPoint,
 } from "@/lib/geo/bivariate";
-import { formatGeoValue } from "@/lib/geo/queries";
+import { formatGeoValue } from "@/lib/geo/format";
 import { shapeByCode } from "@/lib/geo/us-states-svg";
 
 // ── Pure helpers (exported for tests) ───────────────────────────────────

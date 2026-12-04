@@ -254,20 +254,24 @@ describe("PATCH /api/instruments/[id]", () => {
       { params: Promise.resolve({ id: "inst-1" }) }
     );
     expect(res.status).toBe(200);
-    expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: {
-          triageStatus: "NOT_RELEVANT",
-          relevanceConfidence: null,
-        },
-      })
-    );
+    expect(pillarUpsert).toHaveBeenCalledWith({
+      where: { instrumentId_pillarId: { instrumentId: "inst-1", pillarId: "title_ix" } },
+      create: {
+        instrumentId: "inst-1",
+        pillarId: "title_ix",
+        triageStatus: "NOT_RELEVANT",
+        relevanceConfidence: null,
+      },
+      update: { triageStatus: "NOT_RELEVANT", relevanceConfidence: null },
+    });
+    // Triage is written only to the pillar row; the instrument has no legacy columns.
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: {} }));
     expect(createMany).toHaveBeenCalledWith({
       data: [{ instrumentId: "inst-1", issueTagId: "tag-1" }],
     });
   });
 
-  it("scopes a non-Title-IX PATCH to that pillar without touching legacy columns", async () => {
+  it("scopes a non-Title-IX PATCH to that pillar", async () => {
     signIn(EDITOR);
     const res = await PATCH(
       patch("inst-1", {

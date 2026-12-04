@@ -1,0 +1,56 @@
+{
+  "slug": "who-vaw",
+  "name": "WHO / UN Women violence against women estimates (country)",
+  "sourceAgency": "World Health Organization, on behalf of the VAW Inter-Agency Working Group on Estimation and Data (WHO, UN Women, UNICEF, UNFPA, UNODC, UNSD)",
+  "sourceUrl": "https://www.who.int/data/gho",
+  "license": "WHO data terms of use; redistribution terms not yet verified",
+  "redistributable": false,
+  "description": "Country-level modelled estimates of lifetime and past-12-month intimate partner violence and lifetime non-partner sexual violence against women, with 95% uncertainty intervals, from the WHO Global Health Observatory or a WHO / UN Women download. Stored at COUNTRY scale only, keyed by ISO 3166-1 alpha-3.",
+  "defaultScale": "COUNTRY",
+  "pillars": [
+    "title_ix"
+  ],
+  "metrics": [
+    {
+      "code": "vaw_ipv_lifetime",
+      "label": "Ever-partnered women (15+) who experienced physical and/or sexual intimate partner violence in their lifetime",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": true,
+      "interpretation": "Modelled national prevalence estimate with a 95% uncertainty interval. Compare countries only where intervals do not overlap. COUNTRY scale only: never join, rank or map this alongside US state, county, tract, district or campus metrics. Blank, suppressed and malformed cells, values outside 0-100 and intervals that do not contain the estimate are stored as NULL, never 0.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": null
+    },
+    {
+      "code": "vaw_ipv_past12m",
+      "label": "Ever-partnered women (15+) who experienced physical and/or sexual intimate partner violence in the past 12 months",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": true,
+      "interpretation": "Modelled national prevalence estimate with a 95% uncertainty interval. Compare countries only where intervals do not overlap. COUNTRY scale only: never join, rank or map this alongside US sub-national metrics. Invalid cells and inconsistent intervals are stored as NULL, never 0.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": null
+    },
+    {
+      "code": "vaw_nps_lifetime",
+      "label": "Women (15+) who experienced non-partner sexual violence in their lifetime",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": true,
+      "interpretation": "Modelled national prevalence estimate with a 95% uncertainty interval. Non-partner sexual violence is under-disclosed in many surveys; compare countries only where intervals do not overlap. COUNTRY scale only: never join, rank or map this alongside US sub-national metrics. Invalid cells and inconsistent intervals are stored as NULL, never 0.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": null
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "Rows come from WHO GHO OData indicator endpoints (ghoapi.azureedge.net) or a JSON/CSV download from www.who.int or data.who.int, all fetched through safeFetch with redirects disabled, or from a local fixture. GHO indicator codes for these estimates are not baked in: live GHO runs must pass `indicatorCodes` (metric code -> GHO IndicatorCode), verified against the GHO indicator list. Fixture and download rows may use the metric code itself as the indicator value. Field names default to the GHO OData shape (IndicatorCode, SpatialDim, SpatialDimType, TimeDim, NumericValue, Low, High) and can be overridden through `fields`.",
+  "release": {
+    "label": "latest",
+    "vintage": "latest",
+    "releasedAt": null
+  }
+}

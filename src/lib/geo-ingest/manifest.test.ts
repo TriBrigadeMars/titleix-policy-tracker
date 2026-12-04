@@ -18,6 +18,7 @@ const EXPECTED_SLUGS = [
   "clery-ipeds",
   "crdc-lea",
   "crt-forward",
+  "dhs-program",
   "dol-ofccp",
   "eeoc-charges",
   "eji-2024",
@@ -26,10 +27,20 @@ const EXPECTED_SLUGS = [
   "nisvs-2016-17",
   "ocr-pending",
   "svi-2022",
+  "un-sdg-521",
+  "who-vaw",
   "yrbss",
 ];
 
-const NON_REDISTRIBUTABLE = new Set(["chr-2025", "city-health-dashboard", "crt-forward"]);
+const GLOBAL_COUNTRY_SLUGS = ["dhs-program", "un-sdg-521", "who-vaw"];
+
+const NON_REDISTRIBUTABLE = new Set([
+  "chr-2025",
+  "city-health-dashboard",
+  "crt-forward",
+  // Global sources: redistribution terms not yet verified.
+  ...GLOBAL_COUNTRY_SLUGS,
+]);
 
 function base(): Record<string, unknown> {
   return {
@@ -71,7 +82,7 @@ function withMetric(patch: Record<string, unknown>): Record<string, unknown> {
 describe("checked-in datasets/*.json manifests", () => {
   const all = loadAllGeoManifests();
 
-  it("loads all seventeen checked-in manifests and each slug matches its file name", () => {
+  it("loads all twenty checked-in manifests and each slug matches its file name", () => {
     expect([...all.keys()]).toEqual(EXPECTED_SLUGS);
   });
 
@@ -122,6 +133,18 @@ describe("checked-in datasets/*.json manifests", () => {
     expect(all.get("ocr-pending")!.metrics.every((x) => x.measureType === "ENFORCEMENT_PROCESS")).toBe(true);
     expect(all.get("fbi-cde")!.metrics.every((x) => x.measureType === "REPORTED_INCIDENT")).toBe(true);
     expect(all.get("crdc-lea")!.metrics.every((x) => x.measureType === "ADMIN_COUNT")).toBe(true);
+  });
+
+  it("keeps the global SV/DV datasets at COUNTRY scale only", () => {
+    for (const slug of GLOBAL_COUNTRY_SLUGS) {
+      const m = all.get(slug)!;
+      expect(m.defaultScale, slug).toBe("COUNTRY");
+      expect(m.pillars, slug).toEqual(["title_ix"]);
+      expect(m.metrics.every((x) => x.measureType === "SURVEY_PREVALENCE" && x.higherIsWorse === true), slug).toBe(true);
+      expect(m.metrics.every((x) => x.unit === "percent"), slug).toBe(true);
+    }
+    const nonCountry = [...all.values()].filter((m) => !GLOBAL_COUNTRY_SLUGS.includes(m.slug));
+    expect(nonCountry.every((m) => m.defaultScale !== "COUNTRY")).toBe(true);
   });
 
   it("has exactly one default metric per dataset", () => {

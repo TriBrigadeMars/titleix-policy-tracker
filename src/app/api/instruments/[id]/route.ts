@@ -6,7 +6,7 @@ import {
   instrumentWithNotesInclude,
   toInstrument,
 } from "@/lib/queries";
-import { DEFAULT_PILLAR_ID, preserveLegacyTitleIxTriage } from "@/lib/triage";
+import { DEFAULT_PILLAR_ID, materializeImplicitTitleIxRow } from "@/lib/triage";
 import { formatIssues, instrumentTriageSchema } from "@/lib/validation";
 
 class CrossPillarTagError extends Error {}
@@ -57,7 +57,7 @@ export async function PATCH(request: Request, context: RouteContext) {
       // First ensure the instrument exists
       const existing = await tx.instrument.findUnique({
         where: { id },
-        select: { id: true, triageStatus: true, relevanceConfidence: true },
+        select: { id: true },
       });
       if (!existing) {
         return null;
@@ -88,10 +88,10 @@ export async function PATCH(request: Request, context: RouteContext) {
         });
       }
 
-      // A legacy row with no pillar state keeps its Title IX decision when a
-      // different pillar is triaged first.
+      // A row with no pillar state is implicitly Title IX UNREVIEWED; keep it
+      // in the Title IX queue when a different pillar is triaged first.
       if (pillarId !== DEFAULT_PILLAR_ID) {
-        await preserveLegacyTitleIxTriage(tx, existing);
+        await materializeImplicitTitleIxRow(tx, existing.id);
       }
 
       await tx.instrumentPillar.upsert({
@@ -111,11 +111,9 @@ export async function PATCH(request: Request, context: RouteContext) {
       });
 
       const instrumentData: Prisma.InstrumentUpdateInput = {};
-      // Write-through to the legacy Title IX columns until the Phase 5 cleanup.
-      if (pillarId === DEFAULT_PILLAR_ID) {
-        instrumentData.triageStatus = triageStatus;
-        instrumentData.relevanceConfidence = relevanceConfidence ?? null;
-        if (stance) instrumentData.stance = stance;
+      // Instrument.stance still mirrors the Title IX stance.
+      if (pillarId === DEFAULT_PILLAR_ID && stance) {
+        instrumentData.stance = stance;
       }
       if (settings !== undefined) instrumentData.settings = settings;
       if (commentsCloseAt !== undefined) {

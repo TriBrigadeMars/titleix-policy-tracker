@@ -103,8 +103,11 @@ type InstrumentRow = Omit<
   Prisma.InstrumentGetPayload<{ include: typeof instrumentInclude }>,
   "pillars" | "issueTags"
 > & {
-  /** Optional so rows loaded without `pillars` still map (legacy triage). */
-  pillars?: Prisma.InstrumentPillarGetPayload<object>[];
+  /**
+   * Required: per-pillar triage lives only on `InstrumentPillar`, so a row
+   * loaded without it would silently map every pillar to UNREVIEWED.
+   */
+  pillars: Prisma.InstrumentPillarGetPayload<object>[];
   issueTags: Array<{
     issueTag: Prisma.IssueTagGetPayload<object> & {
       parent?: Prisma.IssueTagGetPayload<object> | null;
@@ -170,8 +173,8 @@ export function matrixIssueTags(links: IssueTagLink[]): { issueTag: IssueTag }[]
 
 /**
  * Map a row to the API shape. `triageStatus` / `relevanceConfidence` are the
- * effective values for `pillarId` (its `InstrumentPillar` row, else the legacy
- * Title IX columns).
+ * effective values for `pillarId` (its `InstrumentPillar` row, else the
+ * implicit UNREVIEWED default).
  */
 export function toInstrument(
   row: InstrumentRow,
@@ -426,8 +429,8 @@ function sqlInList(values: readonly string[]): Prisma.Sql {
  * `some` clauses: Prisma `every` would mean "all of the instrument's tags are
  * in the set", which also matches untagged rows.
  *
- * Triage (and stance) are read per pillar from `InstrumentPillar`, falling
- * back to the legacy Title IX columns only for rows with no pillar state.
+ * Triage (and stance) are read per pillar from `InstrumentPillar`; a row with
+ * no pillar state is implicitly Title IX UNREVIEWED (see `pillarScopeWhere`).
  */
 export function instrumentViewWhere(
   input: { jurisdictionIds?: string[] } & InstrumentViewFilter
@@ -900,8 +903,8 @@ export async function getPublicFreshness(): Promise<PublicFreshness> {
 
 /**
  * SQL twin of `pillarScopeWhere` over alias `i` (instruments): a matching
- * `instrument_pillars` row, or — for Title IX only — the legacy columns of a
- * row with no pillar state at all.
+ * `instrument_pillars` row, or — for Title IX UNREVIEWED only — an instrument
+ * with no pillar row at all (implicitly Title IX UNREVIEWED).
  */
 export function pillarScopeSql(input: {
   pillarIds?: readonly string[];
@@ -914,11 +917,13 @@ export function pillarScopeSql(input: {
     ? Prisma.sql` AND ip.stance::text IN (${sqlInList(stances)})`
     : Prisma.empty;
   const scoped = Prisma.sql`EXISTS (SELECT 1 FROM instrument_pillars ip WHERE ip.instrument_id = i.id AND ip.pillar_id IN (${sqlInList(pillarIds)}) AND ip.triage_status::text IN (${sqlInList(input.statuses)})${rowStance})`;
-  if (!pillarIds.includes(DEFAULT_PILLAR_ID)) return scoped;
-  const legacyStance = stances
+  if (!pillarIds.includes(DEFAULT_PILLAR_ID) || !input.statuses.includes("UNREVIEWED")) {
+    return scoped;
+  }
+  const implicitStance = stances
     ? Prisma.sql` AND i.stance::text IN (${sqlInList(stances)})`
     : Prisma.empty;
-  return Prisma.sql`(${scoped} OR (NOT EXISTS (SELECT 1 FROM instrument_pillars ip0 WHERE ip0.instrument_id = i.id) AND i.triage_status::text IN (${sqlInList(input.statuses)})${legacyStance}))`;
+  return Prisma.sql`(${scoped} OR (NOT EXISTS (SELECT 1 FROM instrument_pillars ip0 WHERE ip0.instrument_id = i.id)${implicitStance}))`;
 }
 
 /** Tag-link predicate over alias `t` (issue_tags): the tag or one of its sub-tags. */

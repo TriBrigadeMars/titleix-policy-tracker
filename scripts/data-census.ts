@@ -8,12 +8,19 @@
  */
 import { PrismaClient } from "@prisma/client";
 import { findProbableDuplicates } from "../src/lib/ingest/probable-duplicates";
+import { pillarScopeWhere } from "../src/lib/triage";
 
 const prisma = new PrismaClient();
 
+const TRIAGE_STATUSES = ["UNREVIEWED", "RELEVANT", "NOT_RELEVANT"] as const;
+
+/** Title IX triage lives on `InstrumentPillar` (title_ix); see pillarScopeWhere. */
+const titleIx = (status: (typeof TRIAGE_STATUSES)[number]) =>
+  pillarScopeWhere({ statuses: [status] });
+
 async function main() {
   const [
-    triageRows,
+    triageCounts,
     instrumentTotal,
     relevantWithTag,
     relevantWithoutTag,
@@ -25,22 +32,17 @@ async function main() {
     issueTagCatalogCount,
     distinctTagsOnRelevant,
   ] = await Promise.all([
-    prisma.instrument.groupBy({
-      by: ["triageStatus"],
-      _count: { id: true },
-    }),
+    Promise.all(
+      TRIAGE_STATUSES.map((status) =>
+        prisma.instrument.count({ where: titleIx(status) })
+      )
+    ),
     prisma.instrument.count(),
     prisma.instrument.count({
-      where: {
-        triageStatus: "RELEVANT",
-        issueTags: { some: {} },
-      },
+      where: { AND: [titleIx("RELEVANT"), { issueTags: { some: {} } }] },
     }),
     prisma.instrument.count({
-      where: {
-        triageStatus: "RELEVANT",
-        issueTags: { none: {} },
-      },
+      where: { AND: [titleIx("RELEVANT"), { issueTags: { none: {} } }] },
     }),
     prisma.instrument.groupBy({
       by: ["jurisdictionId"],
@@ -60,14 +62,14 @@ async function main() {
     prisma.jurisdiction.count(),
     prisma.issueTag.count(),
     prisma.instrumentIssueTag.findMany({
-      where: { instrument: { triageStatus: "RELEVANT" } },
+      where: { instrument: titleIx("RELEVANT") },
       distinct: ["issueTagId"],
       select: { issueTagId: true },
     }),
   ]);
 
   const triage = Object.fromEntries(
-    triageRows.map((r) => [r.triageStatus, r._count.id])
+    TRIAGE_STATUSES.map((status, i) => [status, triageCounts[i]])
   ) as Record<string, number>;
 
   const tagRowsWithSlug = await prisma.issueTag.findMany({
@@ -88,7 +90,7 @@ async function main() {
   lines.push(`- instruments (total): ${instrumentTotal}`);
   lines.push(`- cell notes (total): ${cellNoteTotal}`);
   lines.push("");
-  lines.push("## Instruments by triage status");
+  lines.push("## Instruments by Title IX triage status");
   for (const s of ["UNREVIEWED", "RELEVANT", "NOT_RELEVANT"] as const) {
     lines.push(`- ${s}: ${triage[s] ?? 0}`);
   }

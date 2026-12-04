@@ -4,7 +4,8 @@ import type { PrismaClient } from "@prisma/client";
 /**
  * Pillar-scoped reader semantics against in-memory PGlite with the real
  * migrations: tag AND vs OR (and sub-tag roll-up), settings, stance, pillar
- * isolation, the legacy fallback, and the matching raw-SQL heatmap counts.
+ * isolation, the implicit Title IX UNREVIEWED state of pillar-less rows, and
+ * the matching raw-SQL heatmap counts.
  */
 const { holder } = vi.hoisted(() => ({
   holder: { prisma: null as unknown as PrismaClient },
@@ -35,6 +36,9 @@ import {
   type InstrumentViewFilter,
 } from "./queries";
 import { defaultViewState } from "./view-state";
+import { Prisma } from "@prisma/client";
+import { pillarScopeSql } from "./queries";
+import { effectivePillarTriage, pillarScopeWhere } from "./triage";
 
 let handle: LocalDatabaseHandle;
 let db: PrismaClient;
@@ -66,7 +70,7 @@ beforeAll(async () => {
       tags?: string[];
       settings?: string[];
       pillars?: { pillarId: string; triageStatus: "RELEVANT" | "UNREVIEWED" | "NOT_RELEVANT"; stance?: "PROTECTIVE" | "RESTRICTIVE" }[];
-      legacy?: "RELEVANT" | "UNREVIEWED" | "NOT_RELEVANT";
+      stance?: "PROTECTIVE" | "RESTRICTIVE";
     }
   ) =>
     db.instrument.create({
@@ -76,7 +80,7 @@ beforeAll(async () => {
         identifier,
         title: identifier,
         status: "PROPOSED",
-        triageStatus: opts.legacy ?? "UNREVIEWED",
+        ...(opts.stance ? { stance: opts.stance } : {}),
         settings: opts.settings ?? [],
         issueTags: opts.tags ? { create: opts.tags.map((issueTagId) => ({ issueTagId })) } : undefined,
         pillars: opts.pillars ? { create: opts.pillars } : undefined,
@@ -88,14 +92,16 @@ beforeAll(async () => {
   await make("B", { tags: ["q-b"], settings: ["postsec"], pillars: ixRelevant });
   await make("AB", { tags: ["q-a", "q-b"], pillars: [{ pillarId: "title_ix", triageStatus: "RELEVANT", stance: "PROTECTIVE" }] });
   await make("A1", { tags: ["q-a1", "q-b"], pillars: ixRelevant });
-  await make("LEGACY", { tags: ["q-a"], legacy: "RELEVANT" });
+  // A pre-Phase-5 legacy decision, as 20261203060000 carries it over.
+  await make("LEGACY", { tags: ["q-a"], pillars: ixRelevant });
   await make("SEVEN", {
     tags: ["q-7"],
     settings: ["employment"],
-    legacy: "RELEVANT", // stale legacy value must not leak into Title IX
     pillars: [{ pillarId: "title_vii", triageStatus: "RELEVANT", stance: "RESTRICTIVE" }],
   });
-  await make("IX-NOT", { tags: ["q-a"], legacy: "RELEVANT", pillars: [{ pillarId: "title_ix", triageStatus: "NOT_RELEVANT" }] });
+  await make("IX-NOT", { tags: ["q-a"], pillars: [{ pillarId: "title_ix", triageStatus: "NOT_RELEVANT" }] });
+  // No pillar row at all: implicitly Title IX UNREVIEWED, never RELEVANT.
+  await make("PILLARLESS", { tags: ["q-a"], stance: "PROTECTIVE" });
 }, 60_000);
 
 afterAll(async () => {
@@ -103,7 +109,7 @@ afterAll(async () => {
 });
 
 describe("pillar-scoped comparison readers (PGlite)", () => {
-  it("reads Title IX from InstrumentPillar with the legacy fallback for row-less instruments", async () => {
+  it("reads Title IX only from InstrumentPillar", async () => {
     expect(await ids({})).toEqual(["A", "A1", "AB", "B", "LEGACY"]);
   });
 
@@ -182,7 +188,7 @@ describe("pillar-scoped comparison readers (PGlite)", () => {
       })
     ).toHaveLength(1);
 
-    // Per-pillar stance binding, including the legacy-fallback clause.
+    // Per-pillar stance binding (the pillar-less PROTECTIVE row is UNREVIEWED, so not counted).
     const protective = await ny({ stances: ["PROTECTIVE"] });
     expect(protective.relevantCount).toBe(1); // AB
     expect(protective.issueTagCount).toBe(2); // q-a + q-b
@@ -201,6 +207,51 @@ describe("pillar-scoped comparison readers (PGlite)", () => {
     // q-7 plus the 8 Title VII matrix rows from
     // 20261203050000_activate_title_vii_and_title_vi.
     expect(seven.totalIssueTags).toBe(1 + 8);
+  });
+
+  it("treats pillar-less rows as Title IX UNREVIEWED in both Prisma and raw SQL", async () => {
+    const prismaIds = async (where: Prisma.InstrumentWhereInput) =>
+      (
+        await db.instrument.findMany({
+          where: { AND: [{ jurisdictionId: J }, where] },
+          select: { identifier: true },
+        })
+      )
+        .map((r) => r.identifier)
+        .sort();
+    const sqlIds = async (scope: Prisma.Sql) =>
+      (
+        await db.$queryRaw<{ identifier: string }[]>`
+          SELECT i.identifier FROM instruments i WHERE i.jurisdiction_id = ${J} AND ${scope}`
+      )
+        .map((r) => r.identifier)
+        .sort();
+
+    const unreviewed = { statuses: ["UNREVIEWED" as const] };
+    expect(await prismaIds(pillarScopeWhere(unreviewed))).toEqual(["PILLARLESS"]);
+    expect(await sqlIds(pillarScopeSql(unreviewed))).toEqual(["PILLARLESS"]);
+
+    // The implicit row's stance is the instrument's own.
+    const protective = { ...unreviewed, stances: ["PROTECTIVE" as const] };
+    expect(await prismaIds(pillarScopeWhere(protective))).toEqual(["PILLARLESS"]);
+    expect(await sqlIds(pillarScopeSql(protective))).toEqual(["PILLARLESS"]);
+    const restrictive = { ...unreviewed, stances: ["RESTRICTIVE" as const] };
+    expect(await prismaIds(pillarScopeWhere(restrictive))).toEqual([]);
+    expect(await sqlIds(pillarScopeSql(restrictive))).toEqual([]);
+
+    // Never in another pillar's queue, and never decided.
+    const vii = { pillarIds: ["title_vii"], statuses: ["UNREVIEWED" as const] };
+    expect(await prismaIds(pillarScopeWhere(vii))).toEqual([]);
+    expect(await sqlIds(pillarScopeSql(vii))).toEqual([]);
+    const decided = { statuses: ["RELEVANT" as const, "NOT_RELEVANT" as const] };
+    expect(await prismaIds(pillarScopeWhere(decided))).not.toContain("PILLARLESS");
+    expect(await sqlIds(pillarScopeSql(decided))).not.toContain("PILLARLESS");
+
+    const row = await db.instrument.findFirstOrThrow({
+      where: { identifier: "PILLARLESS" },
+      include: { pillars: true },
+    });
+    expect(effectivePillarTriage(row)).toEqual({ triageStatus: "UNREVIEWED", relevanceConfidence: null });
   });
 
   it("treats a hostile source string as a literal parameter, never SQL text", async () => {

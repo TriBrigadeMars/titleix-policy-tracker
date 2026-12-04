@@ -20,12 +20,13 @@ import {
   isReportedIncident,
   type GeoMetricOption,
   type GeoStateSummary,
-} from "@/lib/geo/queries";
+} from "@/lib/geo/format";
 import { US_MAP_SHAPES, shapeByCode } from "@/lib/geo/us-states-svg";
 import { publicCellHref } from "@/lib/public-cell";
 import { BivariateExplorer, exportHref, useGeoJson } from "@/components/bivariate-explorer";
 import { MapLibreDrilldown } from "@/components/maplibre-drilldown";
-import { DRILLDOWN_SCALES, type Baseline, type DrilldownScale, type GeoDrilldown } from "@/lib/geo/bivariate";
+import { DRILLDOWN_SCALES, type Baseline, type DrilldownScale } from "@/lib/geo/bivariate-types";
+import type { GeoDrilldown } from "@/lib/geo/bivariate";
 import type { PublicFreshness } from "@/lib/queries";
 import type { CustomOverlay, CustomOverlayOption } from "@/lib/geo/custom-overlay";
 import {

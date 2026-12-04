@@ -40,6 +40,7 @@ export interface Instrument {
   identifier: string;
   title: string;
   status: InstrumentStatus;
+  /** Effective triage for the requested pillar (from `InstrumentPillar`). */
   triageStatus: TriageStatus;
   source?: string | null;
   sourceId?: string | null;

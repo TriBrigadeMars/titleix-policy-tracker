@@ -68,14 +68,14 @@ import {
 type Status = "RELEVANT" | "UNREVIEWED" | "NOT_RELEVANT";
 const one = <T,>(values: T[]) => (values.length === 1 ? values[0] : { in: values });
 
-/** Expected pillar scope: Title IX rows, or legacy rows with no pillar state. */
+/**
+ * Expected pillar scope: Title IX rows, plus — only when UNREVIEWED is in
+ * scope — rows with no pillar state at all (implicitly Title IX UNREVIEWED).
+ */
 function ixScope(...statuses: Status[]) {
-  return {
-    OR: [
-      { pillars: { some: { pillarId: "title_ix", triageStatus: one(statuses) } } },
-      { pillars: { none: {} }, triageStatus: one(statuses) },
-    ],
-  };
+  const scoped = { pillars: { some: { pillarId: "title_ix", triageStatus: one(statuses) } } };
+  if (!statuses.includes("UNREVIEWED")) return scoped;
+  return { OR: [scoped, { pillars: { none: {} } }] };
 }
 
 /** A tag id matches itself or any of its sub-tags. */
@@ -391,18 +391,13 @@ describe("instrumentViewWhere", () => {
     });
   });
 
-  it("unions several pillars and keeps the legacy fallback for Title IX", () => {
+  it("unions several pillars; pillar-less rows are never RELEVANT", () => {
     expect(instrumentViewWhere({ pillarIds: ["title_ix", "ada_504"] })).toEqual({
       AND: [
         {
-          OR: [
-            {
-              pillars: {
-                some: { pillarId: { in: ["title_ix", "ada_504"] }, triageStatus: "RELEVANT" },
-              },
-            },
-            { pillars: { none: {} }, triageStatus: "RELEVANT" },
-          ],
+          pillars: {
+            some: { pillarId: { in: ["title_ix", "ada_504"] }, triageStatus: "RELEVANT" },
+          },
         },
       ],
     });
@@ -704,10 +699,11 @@ describe("instrumentViewSql", () => {
     const { text, values } = sqlLeaves(
       instrumentViewSql({ tagIds: ["t1", "t2"], tagLogic: "and" })
     );
-    // One pillar-scope EXISTS pair (scoped + legacy NOT EXISTS) plus one per tag.
+    // One pillar-scope EXISTS (RELEVANT never matches pillar-less rows) plus one per tag.
     expect(text.match(/EXISTS \(SELECT 1 FROM instrument_issue_tags/g)).toHaveLength(2);
     expect(text).toContain(" AND ");
-    expect(values).toEqual(["title_ix", "RELEVANT", "RELEVANT", "t1", "t1", "t2", "t2"]);
+    expect(text).not.toContain("ip0");
+    expect(values).toEqual(["title_ix", "RELEVANT", "t1", "t1", "t2", "t2"]);
   });
 
   it("ignores statuses that are not instrument enums", () => {
@@ -716,7 +712,7 @@ describe("instrumentViewSql", () => {
         statuses: ["ENJOINED", "NOT_A_STATUS" as never],
       })
     );
-    expect(values).toEqual(["title_ix", "RELEVANT", "RELEVANT", "ENJOINED"]);
+    expect(values).toEqual(["title_ix", "RELEVANT", "ENJOINED"]);
     expect(text).not.toContain("NOT_A_STATUS");
   });
 
@@ -729,8 +725,8 @@ describe("instrumentViewSql", () => {
     );
     expect(text).toContain("i.settings && ARRAY[");
     expect(text).toContain("ip.stance::text IN");
-    // The legacy Title IX fallback carries its own stance binding.
-    expect(text).toContain("i.stance::text IN");
+    // RELEVANT scope has no implicit (pillar-less) clause, so no instrument stance.
+    expect(text).not.toContain("i.stance::text IN");
     expect(values).toEqual(
       expect.arrayContaining(["k12", "postsec", "PROTECTIVE"])
     );
@@ -807,7 +803,11 @@ describe("getHeatmapSummaries against in-memory PGlite", () => {
           identifier: data.identifier,
           title: data.identifier,
           status: data.status ?? "PASSED",
-          triageStatus: data.triageStatus ?? "RELEVANT",
+          pillars: {
+            create: [
+              { pillarId: "title_ix", triageStatus: data.triageStatus ?? "RELEVANT" },
+            ],
+          },
           source: "fixture",
           sourceId: data.identifier,
           issueTags: data.tagIds
