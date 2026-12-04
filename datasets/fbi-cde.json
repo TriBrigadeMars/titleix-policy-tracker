@@ -1,0 +1,50 @@
+{
+  "slug": "fbi-cde",
+  "name": "FBI Crime Data Explorer (NIBRS)",
+  "sourceAgency": "Federal Bureau of Investigation, Criminal Justice Information Services Division",
+  "sourceUrl": "https://api.usa.gov/crime/fbi/cde/",
+  "license": "Public domain (U.S. federal government work)",
+  "redistributable": true,
+  "description": "NIBRS sex offenses and intimate-partner aggravated assaults reported by law enforcement agencies, with agency population coverage.",
+  "defaultScale": "STATE",
+  "pillars": ["title_ix"],
+  "metrics": [
+    {
+      "code": "rape_offenses",
+      "label": "Reported rape offenses (NIBRS)",
+      "unit": "reported offenses",
+      "measureType": "REPORTED_INCIDENT",
+      "higherIsWorse": null,
+      "interpretation": "Offenses reported to police by NIBRS-participating agencies. Reporting and NIBRS adoption vary; values below the population-coverage floor are suppressed.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": "rape"
+    },
+    {
+      "code": "fondling_offenses",
+      "label": "Reported fondling offenses (NIBRS)",
+      "unit": "reported offenses",
+      "measureType": "REPORTED_INCIDENT",
+      "higherIsWorse": null,
+      "interpretation": "Offenses reported to police by NIBRS-participating agencies. Reporting and NIBRS adoption vary; values below the population-coverage floor are suppressed.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "fondling"
+    },
+    {
+      "code": "ipv_aggravated_assault",
+      "label": "Reported aggravated assaults by an intimate partner (NIBRS)",
+      "unit": "reported victims",
+      "measureType": "REPORTED_INCIDENT",
+      "higherIsWorse": null,
+      "interpretation": "Victims of aggravated assault whose recorded victim-offender relationship is an intimate partner. Reporting and NIBRS adoption vary; values below the population-coverage floor are suppressed.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "ipv_aggravated_assault"
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "Coverage is the share (0-1) of the jurisdiction's population served by agencies reporting NIBRS for the year. Observations below the configured floor (AppFeatureConfig.nibrsCoverageFloor, default 0.8) are stored as LOW_COVERAGE with a NULL value. The live endpoint paths and response fields must be verified before a scheduled run; the adapter takes the URL from its caller.",
+  "release": { "label": "latest", "vintage": "latest", "releasedAt": null }
+}

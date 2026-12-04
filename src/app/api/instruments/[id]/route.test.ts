@@ -1,15 +1,29 @@
 import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { findUnique, update, deleteMany, createMany, transaction, auth } =
-  vi.hoisted(() => ({
-    findUnique: vi.fn(),
-    update: vi.fn(),
-    deleteMany: vi.fn(),
-    createMany: vi.fn(),
-    transaction: vi.fn(),
-    auth: vi.fn(),
-  }));
+const {
+  findUnique,
+  update,
+  deleteMany,
+  createMany,
+  transaction,
+  auth,
+  tagCount,
+  pillarUpsert,
+  pillarCount,
+  pillarCreate,
+} = vi.hoisted(() => ({
+  findUnique: vi.fn(),
+  update: vi.fn(),
+  deleteMany: vi.fn(),
+  createMany: vi.fn(),
+  transaction: vi.fn(),
+  auth: vi.fn(),
+  tagCount: vi.fn(),
+  pillarUpsert: vi.fn(),
+  pillarCount: vi.fn(),
+  pillarCreate: vi.fn(),
+}));
 
 vi.mock("@/lib/db", () => ({
   prisma: {
@@ -91,10 +105,16 @@ beforeEach(() => {
   update.mockResolvedValue(mockInstrument);
   deleteMany.mockResolvedValue({ count: 1 });
   createMany.mockResolvedValue({ count: 1 });
+  tagCount.mockResolvedValue(0);
+  pillarUpsert.mockResolvedValue({});
+  pillarCount.mockResolvedValue(1);
+  pillarCreate.mockResolvedValue({});
   transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => {
     return cb({
       instrument: { findUnique, update },
       instrumentIssueTag: { deleteMany, createMany },
+      issueTag: { count: tagCount },
+      instrumentPillar: { upsert: pillarUpsert, count: pillarCount, create: pillarCreate },
     });
   });
 });
@@ -204,7 +224,20 @@ describe("PATCH /api/instruments/[id]", () => {
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.id).toBe("inst-1");
-    expect(deleteMany).toHaveBeenCalledWith({ where: { instrumentId: "inst-1" } });
+    // Only Title IX tags are replaced; other pillars' tags survive.
+    expect(deleteMany).toHaveBeenCalledWith({
+      where: { instrumentId: "inst-1", issueTag: { pillarId: "title_ix" } },
+    });
+    expect(pillarUpsert).toHaveBeenCalledWith({
+      where: { instrumentId_pillarId: { instrumentId: "inst-1", pillarId: "title_ix" } },
+      create: {
+        instrumentId: "inst-1",
+        pillarId: "title_ix",
+        triageStatus: "RELEVANT",
+        relevanceConfidence: 90,
+      },
+      update: { triageStatus: "RELEVANT", relevanceConfidence: 90 },
+    });
     expect(createMany).toHaveBeenCalledWith({
       data: [{ instrumentId: "inst-1", issueTagId: "tag-1" }],
     });
@@ -221,16 +254,75 @@ describe("PATCH /api/instruments/[id]", () => {
       { params: Promise.resolve({ id: "inst-1" }) }
     );
     expect(res.status).toBe(200);
-    expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: {
-          triageStatus: "NOT_RELEVANT",
-          relevanceConfidence: null,
-        },
-      })
-    );
+    expect(pillarUpsert).toHaveBeenCalledWith({
+      where: { instrumentId_pillarId: { instrumentId: "inst-1", pillarId: "title_ix" } },
+      create: {
+        instrumentId: "inst-1",
+        pillarId: "title_ix",
+        triageStatus: "NOT_RELEVANT",
+        relevanceConfidence: null,
+      },
+      update: { triageStatus: "NOT_RELEVANT", relevanceConfidence: null },
+    });
+    // Triage is written only to the pillar row; the instrument has no legacy columns.
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: {} }));
     expect(createMany).toHaveBeenCalledWith({
       data: [{ instrumentId: "inst-1", issueTagId: "tag-1" }],
     });
+  });
+
+  it("scopes a non-Title-IX PATCH to that pillar", async () => {
+    signIn(EDITOR);
+    const res = await PATCH(
+      patch("inst-1", {
+        pillarId: "title_vii",
+        triageStatus: "RELEVANT",
+        relevanceConfidence: 70,
+        issueTagIds: ["t7-tag"],
+        stance: "PROTECTIVE",
+        settings: ["employment", "employment"],
+        commentsCloseAt: "2027-01-15T00:00:00Z",
+      }),
+      { params: Promise.resolve({ id: "inst-1" }) }
+    );
+    expect(res.status).toBe(200);
+    expect(tagCount).toHaveBeenCalledWith({
+      where: { id: { in: ["t7-tag"] }, pillarId: { not: "title_vii" } },
+    });
+    expect(deleteMany).toHaveBeenCalledWith({
+      where: { instrumentId: "inst-1", issueTag: { pillarId: "title_vii" } },
+    });
+    expect(pillarUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { instrumentId_pillarId: { instrumentId: "inst-1", pillarId: "title_vii" } },
+        update: { triageStatus: "RELEVANT", relevanceConfidence: 70, stance: "PROTECTIVE" },
+      })
+    );
+    const data = update.mock.calls[0][0].data;
+    expect(data).not.toHaveProperty("triageStatus");
+    expect(data).not.toHaveProperty("relevanceConfidence");
+    expect(data.settings).toEqual(["employment"]);
+    expect(data.commentsCloseAt).toEqual(new Date("2027-01-15T00:00:00Z"));
+  });
+
+  it("rejects a tag from another pillar with 400", async () => {
+    signIn(EDITOR);
+    tagCount.mockResolvedValue(1);
+    const res = await PATCH(
+      patch("inst-1", { pillarId: "title_vii", triageStatus: "RELEVANT", issueTagIds: ["tag-1"] }),
+      { params: Promise.resolve({ id: "inst-1" }) }
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("Issue tag belongs to a different pillar");
+    expect(deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unknown pillar id with 400", async () => {
+    signIn(EDITOR);
+    const res = await PATCH(
+      patch("inst-1", { pillarId: "title_xx", triageStatus: "RELEVANT", issueTagIds: [] }),
+      { params: Promise.resolve({ id: "inst-1" }) }
+    );
+    expect(res.status).toBe(400);
   });
 });

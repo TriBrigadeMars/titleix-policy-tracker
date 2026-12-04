@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_COMPARISON_JURISDICTIONS,
+  MAX_ISSUE_TAG_FILTERS,
   parseComparisonQuery,
   parseIdList,
   parseTriageQuery,
   parseUserListQuery,
 } from "./search-params";
+import { INSTRUMENT_STATUS_VALUES } from "./view-state";
 
 describe("parseIdList", () => {
   it("returns an empty list for a missing param", () => {
@@ -205,5 +207,22 @@ describe("parseUserListQuery", () => {
     expect(
       parseUserListQuery(new URLSearchParams({ limit: "-10" })).limit
     ).toBe(50);
+  });
+});
+
+describe("shared vocabulary", () => {
+  it("accepts every status from view-state in triage queries", () => {
+    for (const status of INSTRUMENT_STATUS_VALUES) {
+      expect(
+        parseTriageQuery(new URLSearchParams(`status=${status.toLowerCase()}`))
+          .status
+      ).toBe(status);
+    }
+  });
+
+  it("re-exports the comparison caps and id parser", () => {
+    expect(MAX_COMPARISON_JURISDICTIONS).toBe(8);
+    expect(MAX_ISSUE_TAG_FILTERS).toBe(32);
+    expect(parseIdList(" a, b ,a")).toEqual(["a", "b"]);
   });
 });

@@ -1,0 +1,56 @@
+{
+  "slug": "dhs-program",
+  "name": "DHS Program domestic violence indicators (country)",
+  "sourceAgency": "The Demographic and Health Surveys (DHS) Program, ICF, with funding from USAID",
+  "sourceUrl": "https://api.dhsprogram.com/rest/dhs/data",
+  "license": "DHS Program terms of use; redistribution terms not yet verified",
+  "redistributable": false,
+  "description": "National survey prevalence of physical and sexual violence experienced by women, from the DHS Program Indicator Data API domestic violence module. Stored at COUNTRY scale only, keyed by ISO 3166-1 alpha-3.",
+  "defaultScale": "COUNTRY",
+  "pillars": [
+    "title_ix"
+  ],
+  "metrics": [
+    {
+      "code": "dhs_dv_physical_ever",
+      "label": "Women who ever experienced physical violence (DHS indicator DV_EXPV_W_EVR)",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": true,
+      "interpretation": "National household-survey prevalence estimate from the DHS domestic violence module. Survey years differ by country; compare only within this source and only where confidence intervals do not overlap. COUNTRY scale only: never join, rank or map this alongside US state, county, tract, district or campus metrics. Blank, suppressed and malformed cells, values outside 0-100 and intervals that do not contain the estimate are stored as NULL, never 0.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": "DV_EXPV_W_EVR"
+    },
+    {
+      "code": "dhs_dv_physical_12m",
+      "label": "Women who experienced physical violence in the past 12 months (DHS indicator DV_EXPV_W_12M)",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": true,
+      "interpretation": "National household-survey prevalence estimate. Survey years differ by country; compare only where confidence intervals do not overlap. COUNTRY scale only: never join, rank or map this alongside US sub-national metrics. Invalid cells and inconsistent intervals are stored as NULL, never 0.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "DV_EXPV_W_12M"
+    },
+    {
+      "code": "dhs_dv_sexual_ever",
+      "label": "Women who ever experienced sexual violence (DHS indicator DV_EXSV_W_EVR)",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": true,
+      "interpretation": "National household-survey prevalence estimate. Sexual violence is under-disclosed in household surveys; compare only where confidence intervals do not overlap. COUNTRY scale only: never join, rank or map this alongside US sub-national metrics. Invalid cells and inconsistent intervals are stored as NULL, never 0.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "DV_EXSV_W_EVR"
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "Rows come from the DHS Program Indicator Data API (rest/dhs/data, JSON, paged with a hard page cap; downloaded through safeFetch from api.dhsprogram.com only, with redirects disabled) or from a local JSON/CSV fixture with the same field names. Each metric's sourceColumn is the DHS IndicatorId. Only national total rows are kept, and each country keeps its most recent survey year unless a year is pinned. Countries resolve by CountryName or by an explicit `countryCodes` map (DHS_CountryCode -> ISO3). Verify indicator definitions, field names and paging parameters against the live API before scheduling runs.",
+  "release": {
+    "label": "latest",
+    "vintage": "latest",
+    "releasedAt": null
+  }
+}

@@ -4,6 +4,7 @@ import {
   INSTRUMENT_NOTE_MAX_LENGTH,
   cellNoteUpsertSchema,
   formatIssues,
+  instrumentCreateSchema,
   instrumentNoteCreateSchema,
   instrumentTriageSchema,
   userRoleUpdateSchema,
@@ -277,5 +278,102 @@ describe("formatIssues", () => {
     expect(issues).toEqual([
       { path: "body", message: "Note cannot be empty" },
     ]);
+  });
+});
+
+describe("instrumentTriageSchema pillar fields", () => {
+  const base = { triageStatus: "RELEVANT", issueTagIds: [] };
+
+  it("leaves pillarId optional (route defaults to title_ix)", () => {
+    const parsed = instrumentTriageSchema.parse(base);
+    expect(parsed.pillarId).toBeUndefined();
+  });
+
+  it("accepts pillarId, settings, stance and commentsCloseAt", () => {
+    const parsed = instrumentTriageSchema.parse({
+      ...base,
+      pillarId: "title_vii",
+      settings: ["employment", "k12", "employment"],
+      stance: "RESTRICTIVE",
+      commentsCloseAt: "2027-01-15",
+    });
+    expect(parsed).toMatchObject({
+      pillarId: "title_vii",
+      settings: ["employment", "k12"],
+      stance: "RESTRICTIVE",
+      commentsCloseAt: "2027-01-15",
+    });
+  });
+
+  it("allows clearing commentsCloseAt with null", () => {
+    expect(
+      instrumentTriageSchema.parse({ ...base, commentsCloseAt: null }).commentsCloseAt
+    ).toBeNull();
+  });
+
+  it("rejects unknown pillars, settings, stances and zone-less timestamps", () => {
+    for (const extra of [
+      { pillarId: "title_xx" },
+      { settings: ["athletics"] },
+      { stance: "NEUTRAL" },
+      { commentsCloseAt: "2027-01-15T00:00:00" },
+      { commentsCloseAt: "not a date" },
+    ]) {
+      expect(instrumentTriageSchema.safeParse({ ...base, ...extra }).success).toBe(false);
+    }
+  });
+
+  it("accepts a real calendar date and rejects an impossible one", () => {
+    expect(
+      instrumentTriageSchema.safeParse({ ...base, commentsCloseAt: "2027-01-15" }).success
+    ).toBe(true);
+    expect(
+      instrumentTriageSchema.safeParse({ ...base, commentsCloseAt: "2027-02-31" }).success
+    ).toBe(false);
+    expect(
+      instrumentTriageSchema.safeParse({
+        ...base,
+        commentsCloseAt: "2027-02-31T00:00:00Z",
+      }).success
+    ).toBe(false);
+  });
+});
+
+describe("instrumentCreateSchema", () => {
+  const base = {
+    jurisdictionId: "jur-1",
+    type: "REGULATION",
+    identifier: "34 CFR 106",
+    title: "Nondiscrimination on the basis of sex",
+    status: "PROPOSED",
+  };
+
+  it("accepts a minimal instrument", () => {
+    expect(instrumentCreateSchema.parse(base)).toMatchObject(base);
+  });
+
+  it("dedupes pillarIds and accepts per-pillar triage fields", () => {
+    const parsed = instrumentCreateSchema.parse({
+      ...base,
+      pillarIds: ["title_ix", "title_vii", "title_ix"],
+      triageStatus: "RELEVANT",
+      relevanceConfidence: 80,
+      stance: "PROCEDURAL",
+      settings: ["postsec"],
+      sourceUrl: "https://www.federalregister.gov/d/2026-00001",
+    });
+    expect(parsed.pillarIds).toEqual(["title_ix", "title_vii"]);
+  });
+
+  it("rejects empty pillar lists, unknown types, non-http URLs and extra fields", () => {
+    for (const extra of [
+      { pillarIds: [] },
+      { type: "MEMO" },
+      { sourceUrl: "javascript:alert(1)" },
+      { triageStatus: "MAYBE" },
+      { rogue: true },
+    ]) {
+      expect(instrumentCreateSchema.safeParse({ ...base, ...extra }).success).toBe(false);
+    }
   });
 });

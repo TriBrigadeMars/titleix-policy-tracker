@@ -23,7 +23,11 @@ export async function SiteHeader() {
           >
             Title IX Policy Tracker
           </Link>
-          <PrimaryNavLinks isEditor={isEditor} isAdmin={isAdmin} />
+          <PrimaryNavLinks
+            isEditor={isEditor}
+            isAdmin={isAdmin}
+            isSignedIn={Boolean(session?.user)}
+          />
         </div>
 
         {localMode ? (

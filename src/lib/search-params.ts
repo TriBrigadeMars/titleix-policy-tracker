@@ -1,12 +1,16 @@
 import { ALL_ROLES, type UserRole } from "./roles";
+import type { InstrumentStatus } from "@/types";
+import {
+  INSTRUMENT_STATUS_VALUES,
+  MAX_COMPARISON_JURISDICTIONS,
+  MAX_ID_LENGTH,
+  MAX_ISSUE_TAG_FILTERS,
+  parseIdList,
+} from "./view-state";
 
-/** Product cap for comparison columns (and thus jurisdiction list filters). */
-export const MAX_COMPARISON_JURISDICTIONS = 8;
-
-/** Generous cap for issue-tag filters; the seeded set is 8. */
-export const MAX_ISSUE_TAG_FILTERS = 32;
-
-const MAX_ID_LENGTH = 64;
+// Re-exported for backward compatibility; the single definitions live in
+// `view-state.ts` so URL parsing has one vocabulary.
+export { MAX_COMPARISON_JURISDICTIONS, MAX_ISSUE_TAG_FILTERS, parseIdList };
 
 /**
  * Parse a `limit` query param into a positive, bounded integer. Missing or
@@ -19,23 +23,6 @@ function parseBoundedLimit(
 ): number {
   const raw = Number.parseInt(value ?? "", 10);
   return Number.isFinite(raw) && raw > 0 ? Math.min(raw, max) : fallback;
-}
-
-/** Parse a comma-separated query param into a trimmed, unique, non-empty id list. */
-export function parseIdList(value: string | null): string[] {
-  if (!value) return [];
-
-  const seen = new Set<string>();
-  const ids: string[] = [];
-
-  for (const entry of value.split(",")) {
-    const id = entry.trim();
-    if (!id || id.length > MAX_ID_LENGTH || seen.has(id)) continue;
-    seen.add(id);
-    ids.push(id);
-  }
-
-  return ids;
 }
 
 export type ComparisonQuery =
@@ -80,27 +67,12 @@ export type TriageRelevanceFilter =
 
 export interface TriageQuery {
   jurisdictionCode?: string;
-  status?:
-    | "PROPOSED"
-    | "PASSED"
-    | "EFFECTIVE"
-    | "ENJOINED"
-    | "FAILED"
-    | "VETOED"
-    | "REPEALED";
+  status?: InstrumentStatus;
   relevance: TriageRelevanceFilter;
   limit: number;
 }
 
-const VALID_STATUSES = new Set([
-  "PROPOSED",
-  "PASSED",
-  "EFFECTIVE",
-  "ENJOINED",
-  "FAILED",
-  "VETOED",
-  "REPEALED",
-]);
+const VALID_STATUSES: ReadonlySet<string> = new Set(INSTRUMENT_STATUS_VALUES);
 
 const VALID_RELEVANCE = new Set([
   "all",

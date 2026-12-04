@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { findMany, sourceFindMany, update, upsert, $transaction } = vi.hoisted(() => ({
+const { findMany, sourceFindMany, update, upsert, $transaction, safeFetch, readSafeFetchText } = vi.hoisted(() => ({
   findMany: vi.fn(),
   sourceFindMany: vi.fn(),
   update: vi.fn(),
   upsert: vi.fn(),
   $transaction: vi.fn(),
+  safeFetch: vi.fn(),
+  readSafeFetchText: vi.fn(),
 }));
 
 const txClient = {
@@ -20,7 +22,20 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
-import { upsertInstruments, INGEST_CHUNK_SIZE, chunk, type RawInstrument } from "./index";
+// Hermetic Federal Register wiring test: the barrel adapter lazily imports
+// the real module, whose only network path is `safeFetch`.
+vi.mock("@/lib/net/safe-fetch", () => ({
+  safeFetch,
+  readSafeFetchText,
+}));
+
+import {
+  upsertInstruments,
+  INGEST_CHUNK_SIZE,
+  chunk,
+  federalRegisterAdapter,
+  type RawInstrument,
+} from "./index";
 
 const usRow: RawInstrument = {
   jurisdictionCode: "US",
@@ -46,6 +61,56 @@ beforeEach(() => {
   );
 });
 
+describe("federalRegisterAdapter", () => {
+  it("is wired on the ingest barrel with the Federal Register source name", () => {
+    expect(federalRegisterAdapter.name).toBe("federalregister");
+  });
+
+  it("fetches through the lazily imported Federal Register module", async () => {
+    // One Proposed Rule citing 34 CFR 106: mapped to a REGULATION/PROPOSED
+    // Title IX row with a parsed comment deadline.
+    const page = {
+      count: 1,
+      total_pages: 1,
+      next_page_url: null,
+      results: [
+        {
+          document_number: "2026-11111",
+          title: "Nondiscrimination on the Basis of Sex in Education",
+          type: "Proposed Rule",
+          abstract: "Title IX athletics eligibility rule",
+          html_url: "https://www.federalregister.gov/documents/2026/11111/x",
+          citation: "34 CFR 106",
+          publication_date: "2026-11-20",
+          comments_close_on: "2026-12-21",
+          cfr_references: [{ title: 34, part: 106 }],
+          agencies: [{ slug: "education-department", name: "Department of Education" }],
+        },
+      ],
+    };
+    readSafeFetchText.mockResolvedValue(JSON.stringify(page));
+    safeFetch.mockResolvedValue({ status: 200 });
+
+    const rows = await federalRegisterAdapter.fetch({ pillars: "title_ix" });
+
+    expect(safeFetch).toHaveBeenCalled();
+    const url = String(vi.mocked(safeFetch).mock.calls[0][0]);
+    expect(
+      url.startsWith("https://www.federalregister.gov/api/v1/documents.json")
+    ).toBe(true);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      source: "federalregister",
+      sourceId: "2026-11111",
+      jurisdictionCode: "US",
+      type: "REGULATION",
+      status: "PROPOSED",
+      pillars: ["title_ix"],
+      commentsCloseAt: new Date("2026-12-21T00:00:00.000Z"),
+    });
+  });
+});
+
 describe("chunk", () => {
   it("splits a list into fixed-size batches with a short remainder", () => {
     expect(chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
@@ -63,7 +128,7 @@ describe("chunk", () => {
 describe("upsertInstruments", () => {
   it("returns zero counts for an empty batch", async () => {
     const result = await upsertInstruments([]);
-    expect(result).toEqual({ total: 0, upserted: 0, skipped: 0 });
+    expect(result).toEqual({ total: 0, upserted: 0, skipped: 0, pillarCounts: {} });
     expect(findMany).not.toHaveBeenCalled();
     expect($transaction).not.toHaveBeenCalled();
   });
@@ -110,18 +175,20 @@ describe("upsertInstruments", () => {
       expect(call.update).toHaveProperty("status", "PASSED");
     });
 
-    it("defaults triage to UNREVIEWED on create and omits confidence", async () => {
+    it("never writes triage to the instrument (it lives on InstrumentPillar)", async () => {
       await upsertInstruments([usRow]);
       const call = upsert.mock.calls[0][0];
-      expect(call.create.triageStatus).toBe("UNREVIEWED");
+      expect(call.create).not.toHaveProperty("triageStatus");
       expect(call.create).not.toHaveProperty("relevanceConfidence");
+      expect(call.update).not.toHaveProperty("triageStatus");
+      expect(call.update).not.toHaveProperty("relevanceConfidence");
     });
 
   it("skips rows whose jurisdiction code is not in the database", async () => {
     const unknownRow: RawInstrument = { ...usRow, jurisdictionCode: "ZZ" };
     const result = await upsertInstruments([usRow, unknownRow]);
     expect(upsert).toHaveBeenCalledTimes(1);
-    expect(result).toEqual({ total: 2, upserted: 1, skipped: 1 });
+    expect(result).toMatchObject({ total: 2, upserted: 1, skipped: 1 });
   });
 
   it("runs all upserts inside a single transaction", async () => {
@@ -151,7 +218,7 @@ describe("upsertInstruments", () => {
 
     expect($transaction).toHaveBeenCalledTimes(3);
     expect(upsert).toHaveBeenCalledTimes(101);
-    expect(result).toEqual({ total: 101, upserted: 101, skipped: 0 });
+    expect(result).toMatchObject({ total: 101, upserted: 101, skipped: 0 });
   });
 
   it("keeps earlier chunks committed and rethrows when a later chunk fails", async () => {

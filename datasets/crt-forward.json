@@ -1,0 +1,72 @@
+{
+  "slug": "crt-forward",
+  "name": "UCLA CRT Forward measures archive (state counts)",
+  "sourceAgency": "UCLA School of Law, CRT Forward Tracking Project",
+  "sourceUrl": "https://crtforward.law.ucla.edu/",
+  "license": "UNCONFIRMED. Redistribution terms for the CRT Forward / IPUMS archive must be confirmed with the publisher before any desktop bundling or public mirror. Until then this dataset is hosted-only and imported from a local copy the operator is licensed to use.",
+  "redistributable": false,
+  "description": "One-time import of the CRT Forward archive of measures restricting race-conscious curriculum, training and diversity, equity and inclusion (DEI) programs, counted per state by status and by level of government.",
+  "defaultScale": "STATE",
+  "pillars": ["title_vi"],
+  "metrics": [
+    {
+      "code": "crt_forward_measures_total",
+      "label": "Tracked measures restricting race-conscious curriculum, training or DEI",
+      "unit": "measures",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Counts of tracked measures, as coded by the CRT Forward project. A count reflects the project's coverage and coding rules as much as policy activity; read it with the status and level breakdowns and do not rank states by it.",
+      "description": "Every archive row attributed to the state, whatever its status or level of government.",
+      "isDefault": true,
+      "sourceColumn": null
+    },
+    {
+      "code": "crt_forward_measures_adopted",
+      "label": "Adopted restrictive measures (curriculum, training or DEI)",
+      "unit": "measures",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Measures the archive codes as adopted, enacted, signed or in effect. Coding vocabulary may change between archive versions; confirm the status mapping against the archive codebook.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": null
+    },
+    {
+      "code": "crt_forward_measures_pending",
+      "label": "Introduced or pending restrictive measures (curriculum, training or DEI)",
+      "unit": "measures",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Measures the archive codes as introduced, proposed or pending at the archive snapshot. A pending count is a snapshot, not a trend.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": null
+    },
+    {
+      "code": "crt_forward_measures_state_level",
+      "label": "Restrictive measures from state government (legislature, governor, agencies)",
+      "unit": "measures",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Measures coded at the state level of government, any status.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": null
+    },
+    {
+      "code": "crt_forward_measures_local_level",
+      "label": "Restrictive measures from local government (school boards, districts, municipalities)",
+      "unit": "measures",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Measures coded at a local level of government within the state, any status.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": null
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "One-time import from a local or operator-provided CRT Forward archive (CSV or JSON). Rows are counted per state; federal and unresolvable jurisdictions are dropped and reported. Status and level vocabularies are normalised by exact-token lookup, not substring matching, and unrecognised values only contribute to the total. Column names default to the aliases in crt-forward.ts and are pending verification against the archive codebook. Redistribution terms are unconfirmed: keep this dataset hosted-only until they are.",
+  "release": { "label": "CRT Forward archive (one-time import)", "vintage": "archive", "releasedAt": null }
+}

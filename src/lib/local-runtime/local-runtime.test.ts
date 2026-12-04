@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ensurePrivateDir,
+  resolveConfigDir,
   resolveDataDir,
   resolveRuntimeDir,
   resolveSocketPath,
@@ -15,9 +16,11 @@ import {
   mergeSessionCookie,
 } from "./uds-http";
 import {
+  assertLocalPgliteExtensionAssets,
   bootstrapLocalPGlite,
   ensureLocalSession,
   LOCAL_ADMIN_EMAIL,
+  resolvePgliteContribBundlePath,
 } from "./pglite-bootstrap";
 
 // XDG paths, POSIX 0700 modes and Unix-domain sockets are Linux/macOS
@@ -34,7 +37,7 @@ describe("local-runtime XDG paths & 0700 permissions", () => {
     }
   });
 
-  it.skipIf(ON_WINDOWS)("uses $XDG_RUNTIME_DIR/titleix-policy-tracker/app.sock on Linux", () => {
+  it("uses $XDG_RUNTIME_DIR/titleix-policy-tracker/app.sock on Linux", () => {
     const sock = resolveSocketPath(
       { XDG_RUNTIME_DIR: "/run/user/1000" },
       "linux",
@@ -43,12 +46,34 @@ describe("local-runtime XDG paths & 0700 permissions", () => {
     expect(sock).toBe("/run/user/1000/titleix-policy-tracker/app.sock");
   });
 
+  it("ignores a relative or whitespace-only XDG_RUNTIME_DIR (XDG spec)", () => {
+    const relative = resolveRuntimeDir(
+      { XDG_RUNTIME_DIR: "run/user/1000" },
+      "linux",
+      1001
+    );
+    expect(relative).toContain("titleix-policy-tracker-1001");
+    expect(relative).not.toContain("run/user/1000");
+
+    const blank = resolveRuntimeDir({ XDG_RUNTIME_DIR: "   " }, "linux", 1001);
+    expect(blank).toContain("titleix-policy-tracker-1001");
+  });
+
   it("falls back to a per-UID tmp runtime directory when XDG_RUNTIME_DIR is unset", () => {
     const dir = resolveRuntimeDir({}, "linux", 1001);
     expect(dir).toContain("titleix-policy-tracker-1001");
   });
 
-  it.skipIf(ON_WINDOWS)("uses $XDG_DATA_HOME/titleix-policy-tracker on Linux and ~/.local/share fallback", () => {
+  it("accepts an explicit tmpdir for the per-UID fallback and socket path (simulating Linux on any host)", () => {
+    expect(resolveRuntimeDir({}, "linux", 1001, "/tmp")).toBe(
+      "/tmp/titleix-policy-tracker-1001"
+    );
+    expect(resolveSocketPath({}, "linux", 1001, "/tmp")).toBe(
+      "/tmp/titleix-policy-tracker-1001/app.sock"
+    );
+  });
+
+  it("uses $XDG_DATA_HOME/titleix-policy-tracker on Linux and ~/.local/share fallback", () => {
     expect(
       resolveDataDir(
         { XDG_DATA_HOME: "/home/alice/.local/share-custom" },
@@ -60,6 +85,24 @@ describe("local-runtime XDG paths & 0700 permissions", () => {
     expect(resolveDataDir({}, "linux", "/home/alice")).toBe(
       "/home/alice/.local/share/titleix-policy-tracker"
     );
+  });
+
+  it("ignores relative XDG_DATA_HOME and XDG_CONFIG_HOME (XDG spec)", () => {
+    expect(
+      resolveDataDir(
+        { XDG_DATA_HOME: "relative/share" },
+        "linux",
+        "/home/alice"
+      )
+    ).toBe("/home/alice/.local/share/titleix-policy-tracker");
+
+    expect(
+      resolveConfigDir(
+        { XDG_CONFIG_HOME: "relative/config" },
+        "linux",
+        "/home/alice"
+      )
+    ).toBe("/home/alice/.config/titleix-policy-tracker");
   });
 
   it.skipIf(ON_WINDOWS)("enforces mode 0700 on runtime and data directories", () => {
@@ -174,7 +217,7 @@ describe("PGlite local database bootstrap (migrations + seed + local session)", 
         ]);
 
         expect(jurCount).toBe(52);
-        expect(tagCount).toBe(8);
+        expect(tagCount).toBe(38);
         expect(instCount).toBeGreaterThanOrEqual(10);
         expect(session?.user.email).toBe(LOCAL_ADMIN_EMAIL);
         expect(session?.user.role).toBe("ADMIN");
@@ -186,7 +229,9 @@ describe("PGlite local database bootstrap (migrations + seed + local session)", 
           SELECT i.jurisdiction_id, COUNT(DISTINCT iit.issue_tag_id) AS tag_count
           FROM instrument_issue_tags iit
           JOIN instruments i ON i.id = iit.instrument_id
-          WHERE i.triage_status = 'RELEVANT'
+          JOIN instrument_pillars ip
+            ON ip.instrument_id = i.id AND ip.pillar_id = 'title_ix'
+          WHERE ip.triage_status = 'RELEVANT'
           GROUP BY i.jurisdiction_id
         `;
         expect(rawTagCounts.length).toBeGreaterThan(0);
@@ -194,8 +239,48 @@ describe("PGlite local database bootstrap (migrations + seed + local session)", 
         await handle.close();
       }
     },
-    20_000
+    // Full migrate + first-run seed; matches other PGlite bootstrap tests'
+    // headroom so it does not time out when the suite runs in parallel.
+    60_000
   );
+
+  it("ships pg_trgm and unaccent tar.gz bundles next to @electric-sql/pglite", () => {
+    assertLocalPgliteExtensionAssets();
+    const distDir = path.dirname(resolvePgliteContribBundlePath("pg_trgm"));
+    expect(fs.existsSync(resolvePgliteContribBundlePath("pg_trgm"))).toBe(true);
+    expect(fs.existsSync(resolvePgliteContribBundlePath("unaccent"))).toBe(true);
+    expect(fs.existsSync(path.join(distDir, "contrib", "pg_trgm.js"))).toBe(true);
+    // Core runtime assets PGlite loads itself — never present in a partial
+    // Next standalone trace, so assertLocalPgliteExtensionAssets must cover them.
+    expect(fs.existsSync(path.join(distDir, "pglite.wasm"))).toBe(true);
+    expect(fs.existsSync(path.join(distDir, "initdb.wasm"))).toBe(true);
+    expect(fs.existsSync(path.join(distDir, "pglite.data"))).toBe(true);
+  });
+
+  it("boots an on-disk PGlite with the same contrib extensions and closes cleanly", async () => {
+    const dataDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), `titleix-pgdata-test-${process.pid}-`)
+    );
+    let handle: Awaited<ReturnType<typeof bootstrapLocalPGlite>> | undefined;
+    try {
+      handle = await bootstrapLocalPGlite({
+        dataDir,
+        seedOnFirstRun: false,
+      });
+      await handle.pg.exec(`
+        CREATE EXTENSION IF NOT EXISTS pg_trgm;
+        CREATE EXTENSION IF NOT EXISTS unaccent;
+      `);
+      const sim = await handle.pg.query<{ s: number }>(
+        "SELECT similarity('H.B. 1234', 'HB1234') AS s;"
+      );
+      expect(Number(sim.rows[0].s)).toBeGreaterThan(0);
+      expect(fs.existsSync(path.join(dataDir, "pgdata"))).toBe(true);
+    } finally {
+      await handle?.close();
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   it("removes stale local sessions when a new session token is bound", async () => {
     const handle = await bootstrapLocalPGlite({

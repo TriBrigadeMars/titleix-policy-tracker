@@ -32,6 +32,7 @@ vi.mock("@/lib/ingest/pipeline", () => ({
   runIngest,
   recordSkippedIngest,
   getLastSuccessfulRunAt: vi.fn(),
+  getLastSuccessfulRun: vi.fn(),
   classifyIngestError: (error: unknown) =>
     error instanceof Error && /is not set/.test(error.message)
       ? "MissingApiKey"
@@ -39,6 +40,11 @@ vi.mock("@/lib/ingest/pipeline", () => ({
 }));
 
 import {
+  decodeIngestCursor,
+  decodeLegiScanCursor,
+  encodeIngestCursor,
+  legiScanCursor,
+  planScan,
   CONGRESS_PAGE_SIZE,
   DEFAULT_MAX_PAGES_PER_SOURCE,
   DEFAULT_OPENSTATES_CAP,
@@ -52,6 +58,7 @@ import {
   scanForCandidates,
   scheduledIngestConfigFromEnv,
   toCongressDateTime,
+  warnIfIncompleteScan,
   toOpenStatesDateTime,
   type ScheduleDeps,
   type ScheduledIngestConfig,
@@ -103,19 +110,32 @@ function config(overrides: Partial<ScheduledIngestConfig> = {}): ScheduledIngest
   };
 }
 
+const RUN_STARTED_AT = new Date("2026-12-01T00:00:00Z");
+
+const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
 beforeEach(() => {
   vi.clearAllMocks();
   sourceConflicts.mockResolvedValue([]);
   masterListFetch.mockResolvedValue({ masterlist: { session: { session_id: 1541, state_id: 5 } } });
   runIngest.mockImplementation(
-    async (_source: string, fetchCandidates: () => Promise<CandidateScan>) => {
-      const { kept, scanned } = await fetchCandidates();
+    async (
+      _source: string,
+      fetchCandidates: (run: { id: string; startedAt: Date }) => Promise<
+        CandidateScan & { stopReason?: string | null; cursorAt?: string | null }
+      >
+    ) => {
+      const scan = await fetchCandidates({ id: "run-1", startedAt: RUN_STARTED_AT });
+      const { kept, scanned } = scan;
       return {
         total: scanned,
         upserted: kept.length,
         skipped: 0,
         dropped: scanned - kept.length,
         runId: "run-1",
+        stopReason: scan.stopReason ?? null,
+        cursorAt: scan.cursorAt ?? null,
+        pillarCounts: {},
       };
     }
   );
@@ -172,7 +192,7 @@ describe("scanForCandidates", () => {
 
     expect(scan.kept.map((r) => r.identifier)).toEqual(["m-1", "m-2"]);
     expect(scan.scanned).toBe(250);
-    expect(scan.stopReason).toBe("budget");
+    expect(scan.stopReason).toBe("page_budget");
   });
 
   it("stops at the page budget even when nothing matches", async () => {
@@ -186,7 +206,7 @@ describe("scanForCandidates", () => {
     });
 
     expect(fetchPage).toHaveBeenCalledTimes(3);
-    expect(scan).toMatchObject({ kept: [], scanned: 60, pages: 3, stopReason: "budget" });
+    expect(scan).toMatchObject({ kept: [], scanned: 60, pages: 3, stopReason: "page_budget" });
   });
 
   it("stops once kept rows reach the cap and makes no further request", async () => {
@@ -205,7 +225,7 @@ describe("scanForCandidates", () => {
 
     expect(fetchPage).toHaveBeenCalledTimes(2);
     expect(scan.kept).toHaveLength(3);
-    expect(scan.stopReason).toBe("cap");
+    expect(scan.stopReason).toBe("cap_reached");
   });
 
   it("stops on a short page", async () => {
@@ -225,6 +245,22 @@ describe("scanForCandidates", () => {
     expect(scan).toMatchObject({ scanned: 21, stopReason: "exhausted" });
   });
 
+  it("reports exhausted on an empty first page without warning", async () => {
+    const fetchPage = vi.fn().mockResolvedValue([]);
+
+    const scan = await scanForCandidates({
+      fetchPage,
+      pageSize: 10,
+      cap: 5,
+      maxPages: 3,
+      source: "test:empty",
+    });
+
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    expect(scan).toMatchObject({ pages: 1, scanned: 0, kept: [], stopReason: "exhausted" });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it("waits between pages through the injected sleep, not before the first", async () => {
     const sleep = vi.fn(async () => {});
     const fetchPage = vi.fn(async (i: number) => noise(`p${i}`, 20));
@@ -240,6 +276,173 @@ describe("scanForCandidates", () => {
 
     expect(sleep).toHaveBeenCalledTimes(2);
     expect(sleep).toHaveBeenCalledWith(1_000);
+  });
+});
+
+describe("scanForCandidates stopReason", () => {
+  it("reports exhausted on a short page and does not warn", async () => {
+    const fetchPage = vi
+      .fn()
+      .mockResolvedValueOnce([match("m-1"), ...noise("p1", 9)])
+      .mockResolvedValueOnce([match("m-2")]);
+
+    const scan = await scanForCandidates({
+      fetchPage,
+      pageSize: 10,
+      cap: 50,
+      maxPages: 10,
+      source: "test:exhausted",
+    });
+
+    expect(scan).toMatchObject({ pages: 2, scanned: 11, stopReason: "exhausted" });
+    expect(scan.kept).toHaveLength(2);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("reports exhausted when a short page fills the cap exactly with nothing left over", async () => {
+    const fetchPage = vi.fn().mockResolvedValueOnce([match("m-1"), match("m-2")]);
+
+    const scan = await scanForCandidates({ fetchPage, pageSize: 10, cap: 2, maxPages: 5 });
+
+    expect(scan.stopReason).toBe("exhausted");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("reports cap_reached when candidates were left behind and warns with structured fields", async () => {
+    const fetchPage = vi.fn(async (i: number) => [
+      match(`m-${i}-a`),
+      match(`m-${i}-b`),
+      ...noise(`p${i}`, 8),
+    ]);
+
+    const scan = await scanForCandidates({
+      fetchPage,
+      pageSize: 10,
+      cap: 3,
+      maxPages: 10,
+      source: "test:cap",
+    });
+
+    expect(scan).toMatchObject({ pages: 2, scanned: 20, stopReason: "cap_reached" });
+    expect(scan.kept).toHaveLength(3);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("[ingest:test:cap]"),
+      expect.objectContaining({
+        event: "ingest.scan.incomplete",
+        source: "test:cap",
+        stopReason: "cap_reached",
+        pages: 2,
+        scanned: 20,
+        kept: 3,
+        cap: 3,
+        maxPages: 10,
+      })
+    );
+  });
+
+  it("reports cap_reached when a full page fills the cap exactly", async () => {
+    const fetchPage = vi.fn(async () => [match("m-a"), match("m-b"), ...noise("p", 8)]);
+
+    const scan = await scanForCandidates({ fetchPage, pageSize: 10, cap: 2, maxPages: 10 });
+
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    expect(scan.stopReason).toBe("cap_reached");
+  });
+
+  it("reports page_budget when every page in the budget was full and warns", async () => {
+    const fetchPage = vi.fn(async (i: number) => [match(`m-${i}`), ...noise(`p${i}`, 9)]);
+
+    const scan = await scanForCandidates({
+      fetchPage,
+      pageSize: 10,
+      cap: 50,
+      maxPages: 3,
+      source: "test:budget",
+    });
+
+    expect(fetchPage).toHaveBeenCalledTimes(3);
+    expect(scan).toMatchObject({ pages: 3, scanned: 30, stopReason: "page_budget" });
+    expect(scan.kept).toHaveLength(3);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("page_budget"),
+      expect.objectContaining({ source: "test:budget", stopReason: "page_budget" })
+    );
+  });
+
+  it("labels Congress and OpenStates warnings with their source", async () => {
+    congressFetch.mockResolvedValue(noise("c", CONGRESS_PAGE_SIZE));
+    await fetchCongressUntilCap(119, 100, { maxPages: 1 });
+    expect(warn).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.objectContaining({ source: "congress.gov:119", stopReason: "page_budget" })
+    );
+
+    openStatesFetch.mockResolvedValue(noise("o", OPENSTATES_PAGE_SIZE));
+    await fetchOpenStatesUntilCap("ca", 50, { maxPages: 1, sleep: noSleep });
+    expect(warn).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.objectContaining({ source: "openstates:ca", stopReason: "page_budget" })
+    );
+  });
+
+  it("warnIfIncompleteScan is silent for exhausted scans", () => {
+    warnIfIncompleteScan(
+      "x",
+      { kept: [], scanned: 0, pages: 1, stopReason: "exhausted" },
+      { cap: 1, maxPages: 1 }
+    );
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("warnIfIncompleteScan does not throw when optional scan fields are missing", () => {
+    warnIfIncompleteScan("x", { stopReason: "cap_reached" }, { cap: 2 });
+    expect(warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        source: "x",
+        stopReason: "cap_reached",
+        pages: 0,
+        scanned: 0,
+        kept: 0,
+        cap: 2,
+        maxPages: 0,
+      })
+    );
+  });
+
+  it("reports page_budget without fetching when maxPages is 0", async () => {
+    const fetchPage = vi.fn(async () => [match("m-1")]);
+    const scan = await scanForCandidates({
+      fetchPage,
+      pageSize: 10,
+      cap: 5,
+      maxPages: 0,
+      source: "test:pages0",
+    });
+    expect(fetchPage).not.toHaveBeenCalled();
+    expect(scan).toMatchObject({ pages: 0, scanned: 0, stopReason: "page_budget" });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("page_budget"),
+      expect.objectContaining({ source: "test:pages0", maxPages: 0 })
+    );
+  });
+
+  it("reports cap_reached without fetching when cap is 0", async () => {
+    const fetchPage = vi.fn(async () => [match("m-1")]);
+    const scan = await scanForCandidates({
+      fetchPage,
+      pageSize: 10,
+      cap: 0,
+      maxPages: 5,
+      source: "test:cap0",
+    });
+    expect(fetchPage).not.toHaveBeenCalled();
+    expect(scan).toMatchObject({ pages: 0, kept: [], stopReason: "cap_reached" });
+    expect(warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ source: "test:cap0", stopReason: "cap_reached", cap: 0 })
+    );
   });
 });
 
@@ -359,6 +562,50 @@ describe("fetchLegiScanUntilCap", () => {
 
     expect(scan.kept.map((r) => r.identifier)).toEqual(["m-0", "m-1"]);
     expect(scan.scanned).toBe(15);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("[ingest:legiscan]"),
+      expect.objectContaining({
+        source: "legiscan",
+        stopReason: "cap_reached",
+        kept: 2,
+        cap: 2,
+        scanned: 15,
+      })
+    );
+  });
+
+  it("does not warn when the LegiScan master list fits under the cap", async () => {
+    legiscanFetch.mockResolvedValue([match("m-1")]);
+    await fetchLegiScanUntilCap("1541", 2);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("keeps nothing but warns when a zero cap truncated matches", async () => {
+    legiscanFetch.mockResolvedValue([match("m-1"), match("m-2")]);
+
+    const scan = await fetchLegiScanUntilCap("1541", 0);
+
+    expect(scan.kept).toEqual([]);
+    expect(scan.scanned).toBe(2);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("[ingest:legiscan]"),
+      expect.objectContaining({
+        source: "legiscan",
+        stopReason: "cap_reached",
+        kept: 0,
+        cap: 0,
+        scanned: 2,
+      })
+    );
+  });
+
+  it("treats a negative cap like zero instead of slicing off the tail", async () => {
+    legiscanFetch.mockResolvedValue([match("m-1"), match("m-2")]);
+
+    const scan = await fetchLegiScanUntilCap("1541", -2);
+
+    expect(scan.kept).toEqual([]);
+    expect(scan.scanned).toBe(2);
   });
 });
 
@@ -465,4 +712,187 @@ it("does not start LegiScan writes when session state cannot be established", as
   expect(results.at(-1)?.ok).toBe(false);
   expect(runIngest.mock.calls.map(([source]) => source)).not.toContain("legiscan");
   expect(legiscanFetch).not.toHaveBeenCalled();
+});
+
+describe("ingest resume cursors", () => {
+  it("round-trips a cursor and rejects malformed ones", () => {
+    const raw = encodeIngestCursor({
+      windowStart: "2026-11-30T00:00:00.000Z",
+      since: "2026-11-29T00:00:00.000Z",
+      next: { page: 3, skip: 2 },
+    });
+    expect(decodeIngestCursor(raw)).toEqual({
+      v: 1,
+      windowStart: "2026-11-30T00:00:00.000Z",
+      since: "2026-11-29T00:00:00.000Z",
+      next: { page: 3, skip: 2 },
+    });
+    expect(decodeIngestCursor("not json")).toBeNull();
+    expect(decodeIngestCursor(JSON.stringify({ v: 2, windowStart: "x" }))).toBeNull();
+    expect(decodeIngestCursor(null)).toBeNull();
+    expect(
+      decodeIngestCursor(
+        JSON.stringify({ v: 1, windowStart: "2026-11-30T00:00:00Z", next: { page: -1, skip: 0 } })
+      )?.next
+    ).toBeNull();
+  });
+
+  it("plans a fresh scan from the legacy start time when no cursor exists", async () => {
+    const started = new Date("2026-11-20T00:00:00Z");
+    const plan = await planScan("congress.gov:119", RUN_STARTED_AT, {
+      lastSuccessfulRunAt: vi.fn(),
+      lastSuccessfulRun: vi.fn(async () => ({ startedAt: started, cursorAt: null })),
+    });
+    expect(plan).toEqual({
+      since: started,
+      startPage: 0,
+      skipCandidates: 0,
+      windowStart: RUN_STARTED_AT,
+    });
+  });
+
+  it("resumes an incomplete window at the stored page with the same since", async () => {
+    const cursorAt = encodeIngestCursor({
+      windowStart: "2026-11-25T00:00:00.000Z",
+      since: "2026-11-24T00:00:00.000Z",
+      next: { page: 4, skip: 1 },
+    });
+    const plan = await planScan("x", RUN_STARTED_AT, {
+      lastSuccessfulRunAt: vi.fn(),
+      lastSuccessfulRun: vi.fn(async () => ({
+        startedAt: new Date("2026-11-30T00:00:00Z"),
+        cursorAt,
+      })),
+    });
+    expect(plan).toEqual({
+      since: new Date("2026-11-24T00:00:00.000Z"),
+      startPage: 4,
+      skipCandidates: 1,
+      windowStart: new Date("2026-11-25T00:00:00.000Z"),
+    });
+  });
+
+  it("starts the next window at the chain start once a window completes", async () => {
+    const cursorAt = encodeIngestCursor({
+      windowStart: "2026-11-25T00:00:00.000Z",
+      since: "2026-11-24T00:00:00.000Z",
+      next: null,
+    });
+    const plan = await planScan("x", RUN_STARTED_AT, {
+      lastSuccessfulRunAt: vi.fn(),
+      lastSuccessfulRun: vi.fn(async () => ({
+        startedAt: new Date("2026-11-30T00:00:00Z"),
+        cursorAt,
+      })),
+    });
+    expect(plan.since).toEqual(new Date("2026-11-25T00:00:00.000Z"));
+    expect(plan.startPage).toBe(0);
+    expect(plan.windowStart).toEqual(RUN_STARTED_AT);
+  });
+
+  it("records where a capped scan stopped mid-page and resumes past kept rows", async () => {
+    const page = [match("m-0"), match("m-1"), match("m-2"), ...noise("n", 7)];
+    const first = await scanForCandidates({
+      fetchPage: async () => page,
+      pageSize: 10,
+      cap: 2,
+      maxPages: 5,
+    });
+    expect(first.stopReason).toBe("cap_reached");
+    expect(first.resume).toEqual({ page: 0, skip: 2 });
+
+    const fetchPage = vi.fn(async (i: number) => (i === 0 ? page : []));
+    const second = await scanForCandidates({
+      fetchPage,
+      pageSize: 10,
+      cap: 2,
+      maxPages: 5,
+      startPage: 0,
+      skipCandidates: 2,
+    });
+    expect(second.kept.map((r) => r.identifier)).toEqual(["m-2"]);
+    expect(second.stopReason).toBe("exhausted");
+    expect(second.resume).toBeUndefined();
+    expect(fetchPage.mock.calls.map(([i]) => i)).toEqual([0, 1]);
+  });
+
+  it("resumes at the next page after a page-budget stop", async () => {
+    const scan = await scanForCandidates({
+      fetchPage: async () => noise("n", 10),
+      pageSize: 10,
+      cap: 5,
+      maxPages: 2,
+      startPage: 3,
+    });
+    expect(scan.stopReason).toBe("page_budget");
+    expect(scan.resume).toEqual({ page: 5, skip: 0 });
+  });
+
+  it("persists stopReason and a resume cursor through runScheduledIngest", async () => {
+    congressFetch.mockResolvedValue(noise("c", CONGRESS_PAGE_SIZE));
+    const previous = encodeIngestCursor({
+      windowStart: "2026-11-25T00:00:00.000Z",
+      since: "2026-11-24T00:00:00.000Z",
+      next: { page: 2, skip: 0 },
+    });
+    const lastSuccessfulRun = vi.fn(async () => ({
+      startedAt: new Date("2026-11-30T00:00:00Z"),
+      cursorAt: previous,
+    }));
+
+    const [congress] = await runScheduledIngest(
+      config({ openStatesJurisdictions: [], maxPagesPerSource: 2 }),
+      deps({ lastSuccessfulRun })
+    );
+
+    expect(congressFetch).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        offset: 2 * CONGRESS_PAGE_SIZE,
+        fromDateTime: "2026-11-24T00:00:00Z",
+      })
+    );
+    expect(congress.result?.stopReason).toBe("page_budget");
+    expect(decodeIngestCursor(congress.result?.cursorAt)).toEqual({
+      v: 1,
+      windowStart: "2026-11-25T00:00:00.000Z",
+      since: "2026-11-24T00:00:00.000Z",
+      next: { page: 4, skip: 0 },
+    });
+  });
+
+  it("clears the resume point once the window is exhausted", async () => {
+    congressFetch.mockResolvedValue([match("c-1")]);
+    const [congress] = await runScheduledIngest(
+      config({ openStatesJurisdictions: [] }),
+      deps({ lastSuccessfulRun: vi.fn(async () => null) })
+    );
+    expect(congress.result?.stopReason).toBe("exhausted");
+    expect(decodeIngestCursor(congress.result?.cursorAt)).toEqual({
+      v: 1,
+      windowStart: RUN_STARTED_AT.toISOString(),
+      since: null,
+      next: null,
+    });
+  });
+
+  it("walks a capped LegiScan master list across runs", async () => {
+    legiscanFetch.mockResolvedValue([
+      ...noise("ls", 3),
+      ...Array.from({ length: 5 }, (_, i) => match(`m-${i}`)),
+    ]);
+    const first = await fetchLegiScanUntilCap("1541", 2);
+    expect(first.kept.map((r) => r.identifier)).toEqual(["m-0", "m-1"]);
+    expect(first.nextSkip).toBe(2);
+
+    const skip = decodeLegiScanCursor(legiScanCursor(first.nextSkip));
+    const second = await fetchLegiScanUntilCap("1541", 2, undefined, { skipCandidates: skip });
+    expect(second.kept.map((r) => r.identifier)).toEqual(["m-2", "m-3"]);
+
+    const third = await fetchLegiScanUntilCap("1541", 2, undefined, { skipCandidates: 4 });
+    expect(third.kept.map((r) => r.identifier)).toEqual(["m-4"]);
+    expect(third.stopReason).toBe("exhausted");
+    expect(legiScanCursor(third.nextSkip)).toBeNull();
+    expect(decodeLegiScanCursor("garbage")).toBe(0);
+  });
 });

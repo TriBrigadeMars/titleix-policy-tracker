@@ -71,7 +71,6 @@ describe.skipIf(!hasTestDatabase)("instrument-notes write path (Postgres)", () =
         identifier: `${RUN_ID}-bill`,
         title: "Title IX note integration bill",
         status: "PROPOSED",
-        triageStatus: "UNREVIEWED",
       },
     });
     instrumentId = instrument.id;

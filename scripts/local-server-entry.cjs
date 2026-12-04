@@ -23,6 +23,24 @@ const TEN_YEARS_MS = 1000 * 60 * 60 * 24 * 365 * 10;
 
 const appDir = process.env.TITLEIX_APP_DIR || __dirname;
 
+// Keep in sync with SCHEMA_DOWNGRADE_MARKER / SCHEMA_DOWNGRADE_EXIT_CODE in
+// electron/update-policy.ts (electron/update-policy.test.ts checks this file).
+const SCHEMA_DOWNGRADE_MARKER = "TITLEIX_SCHEMA_DOWNGRADE";
+const SCHEMA_DOWNGRADE_EXIT_CODE = 78;
+
+/** Raised when the database records migrations this build does not ship. */
+class SchemaDowngradeError extends Error {
+  constructor(unknownMigrations) {
+    super(
+      `${SCHEMA_DOWNGRADE_MARKER} ${JSON.stringify({ unknownMigrations })}\n` +
+        "The local database was opened by a newer version of the app; " +
+        "install the latest desktop app to open it."
+    );
+    this.name = "SchemaDowngradeError";
+    this.unknownMigrations = unknownMigrations;
+  }
+}
+
 /** Read the jurisdiction/issue-tag catalog written by stage-local-bundle. */
 function loadSeedCatalog() {
   const catalogPath = path.join(appDir, "seed-catalog.json");
@@ -58,6 +76,17 @@ async function applyMigrations(pg, migrationsDir) {
     .filter((d) => d.isDirectory())
     .map((d) => d.name)
     .sort();
+
+  // Mirrors evaluateSchemaCompatibility in electron/update-policy.ts: refuse,
+  // before applying anything, a database last opened by a newer build. Known
+  // names are de-duplicated the same way so a duplicate directory listing
+  // cannot hide an unknown applied migration.
+  const known = [...new Set(dirs)].sort();
+  const knownSet = new Set(known);
+  const unknownMigrations = [...applied].filter((name) => !knownSet.has(name)).sort();
+  if (unknownMigrations.length > 0) {
+    throw new SchemaDowngradeError(unknownMigrations);
+  }
 
   for (const dirName of dirs) {
     if (applied.has(dirName)) continue;
@@ -126,13 +155,20 @@ async function seedFirstRun(prisma, appDir) {
         identifier: row.identifier,
         title: row.title,
         status: row.status,
-        triageStatus: row.triageStatus,
-        relevanceConfidence: row.relevanceConfidence,
         source: row.source,
         sourceId: row.sourceId,
         sourceUrl: row.sourceUrl,
         rawSummary: row.rawSummary,
         lastCheckedAt: checkedAt,
+        pillars: {
+          create: [
+            {
+              pillarId: "title_ix",
+              triageStatus: row.triageStatus,
+              relevanceConfidence: row.relevanceConfidence,
+            },
+          ],
+        },
       },
       update: {},
     });
@@ -209,8 +245,13 @@ async function main() {
   const { PGlite } = await import("@electric-sql/pglite");
   const { PrismaPGlite } = await import("pglite-prisma-adapter");
   const { PrismaClient } = require("@prisma/client");
+  // Keep in sync with LOCAL_PGLITE_EXTENSIONS in
+  // src/lib/local-runtime/pglite-bootstrap.ts: PGlite only allows
+  // CREATE EXTENSION for extensions registered at construction time.
+  const { pg_trgm } = require("@electric-sql/pglite/contrib/pg_trgm");
+  const { unaccent } = require("@electric-sql/pglite/contrib/unaccent");
 
-  const pg = new PGlite(pgDataDir);
+  const pg = new PGlite(pgDataDir, { extensions: { pg_trgm, unaccent } });
   await applyMigrations(pg, path.join(appDir, "prisma", "migrations"));
   const adapter = new PrismaPGlite(pg);
   const prisma = new PrismaClient({ adapter });
@@ -312,6 +353,17 @@ async function main() {
 }
 
 main().catch((err) => {
+  if (err instanceof SchemaDowngradeError) {
+    // A single marker line the desktop shell parses (parseSchemaDowngradeReport)
+    // to tell the user to upgrade instead of showing a generic startup error.
+    process.stderr.write(
+      `${SCHEMA_DOWNGRADE_MARKER} ${JSON.stringify({ unknownMigrations: err.unknownMigrations })}\n`,
+      () => {
+        process.exit(SCHEMA_DOWNGRADE_EXIT_CODE);
+      }
+    );
+    return;
+  }
   console.error("[local-server] fatal:", err);
   process.exit(1);
 });

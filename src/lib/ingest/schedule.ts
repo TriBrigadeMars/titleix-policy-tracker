@@ -10,10 +10,12 @@ import { findSourceConflicts, sourceStateCode, SourceOverlapError } from "@/lib/
 import { openStatesAdapter } from "@/lib/ingest/openstates";
 import {
   classifyIngestError,
+  getLastSuccessfulRun,
   getLastSuccessfulRunAt,
   recordSkippedIngest,
   runIngest,
   type IngestPipelineResult,
+  type IngestScan,
 } from "@/lib/ingest/pipeline";
 
 export const DEFAULT_CONGRESS = 119;
@@ -53,18 +55,138 @@ export interface ScheduledSourceResult {
 export interface ScheduleDeps {
   sleep: (ms: number) => Promise<void>;
   lastSuccessfulRunAt: (source: string) => Promise<Date | null>;
+  /**
+   * Newest successful run with its resume cursor. When provided, capped runs
+   * resume where they stopped instead of skipping the rest of the window.
+   * Without it, scans restart from page 0 since `lastSuccessfulRunAt`.
+   */
+  lastSuccessfulRun?: (
+    source: string
+  ) => Promise<{ startedAt: Date; cursorAt: string | null } | null>;
 }
 
 const defaultDeps: ScheduleDeps = {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   lastSuccessfulRunAt: getLastSuccessfulRunAt,
+  lastSuccessfulRun: getLastSuccessfulRun,
 };
 
-export type ScanStopReason = "cap" | "budget" | "exhausted";
+/**
+ * Why a paged scan stopped:
+ * - `exhausted`: a short page showed the source had nothing more.
+ * - `cap_reached`: the kept-row cap filled before the source ran out.
+ * - `page_budget`: `maxPages` pages were read and the last one was full.
+ *
+ * Only `exhausted` means the window was read completely.
+ */
+export type ScanStopReason = "exhausted" | "cap_reached" | "page_budget";
 
 export interface ScanResult extends CandidateScan {
   pages: number;
   stopReason: ScanStopReason;
+  /**
+   * Where an incomplete scan should resume: absolute page index plus how many
+   * of that page's candidates were already kept. Absent when `exhausted`.
+   */
+  resume?: { page: number; skip: number };
+}
+
+// ── Resume cursors (`IngestRun.cursorAt`) ──────────────────
+
+/**
+ * Opaque cursor persisted on `IngestRun.cursorAt` (JSON, versioned).
+ *
+ * A "window" is every row updated since `since`. A capped or page-budgeted
+ * run leaves `next` set, and the following run resumes the same window at
+ * that page instead of moving `since` forward (which would silently skip the
+ * unread pages). Once a window is read to the end, `next` is null and the
+ * following window starts at `windowStart` — the start of the first run in
+ * the chain — so rows updated while the chain was in flight are not lost.
+ *
+ * Paging is newest-updated first, so rows updated mid-chain shift later
+ * pages; re-reading overlap is harmless because upserts are idempotent.
+ */
+export interface IngestCursor {
+  v: 1;
+  windowStart: string;
+  since: string | null;
+  next: { page: number; skip: number } | null;
+}
+
+export function encodeIngestCursor(cursor: Omit<IngestCursor, "v">): string {
+  return JSON.stringify({ v: 1, ...cursor });
+}
+
+export function decodeIngestCursor(raw: string | null | undefined): IngestCursor | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Partial<IngestCursor>;
+    if (value?.v !== 1 || typeof value.windowStart !== "string") return null;
+    if (Number.isNaN(Date.parse(value.windowStart))) return null;
+    const since =
+      typeof value.since === "string" && !Number.isNaN(Date.parse(value.since))
+        ? value.since
+        : null;
+    const next =
+      value.next &&
+      Number.isInteger(value.next.page) &&
+      value.next.page >= 0 &&
+      Number.isInteger(value.next.skip) &&
+      value.next.skip >= 0
+        ? { page: value.next.page, skip: value.next.skip }
+        : null;
+    return { v: 1, windowStart: value.windowStart, since, next };
+  } catch {
+    return null;
+  }
+}
+
+export interface ScanPlan {
+  since: Date | null;
+  startPage: number;
+  skipCandidates: number;
+  windowStart: Date;
+}
+
+/** Decide where this run's scan starts from the previous run's cursor. */
+export async function planScan(
+  source: string,
+  runStartedAt: Date,
+  deps: Pick<ScheduleDeps, "lastSuccessfulRunAt" | "lastSuccessfulRun">
+): Promise<ScanPlan> {
+  const fresh = (since: Date | null): ScanPlan => ({
+    since,
+    startPage: 0,
+    skipCandidates: 0,
+    windowStart: runStartedAt,
+  });
+  if (!deps.lastSuccessfulRun) {
+    return fresh(await deps.lastSuccessfulRunAt(source));
+  }
+  const last = await deps.lastSuccessfulRun(source);
+  if (!last) return fresh(null);
+  const cursor = decodeIngestCursor(last.cursorAt);
+  if (!cursor) return fresh(last.startedAt);
+  if (!cursor.next) return fresh(new Date(cursor.windowStart));
+  return {
+    since: cursor.since ? new Date(cursor.since) : null,
+    startPage: cursor.next.page,
+    skipCandidates: cursor.next.skip,
+    windowStart: new Date(cursor.windowStart),
+  };
+}
+
+/** Attach the persisted stop reason and next cursor to a finished scan. */
+export function withCursor(plan: ScanPlan, scan: ScanResult): IngestScan {
+  return {
+    ...scan,
+    stopReason: scan.stopReason,
+    cursorAt: encodeIngestCursor({
+      windowStart: plan.windowStart.toISOString(),
+      since: plan.since ? plan.since.toISOString() : null,
+      next: scan.stopReason === "exhausted" ? null : (scan.resume ?? null),
+    }),
+  };
 }
 
 function envInt(name: string, fallback: number): number {
@@ -116,9 +238,34 @@ export function toOpenStatesDateTime(date: Date): string {
 }
 
 /**
+ * Warn when a scan stopped before reading the whole window, so an operator
+ * sees the incomplete window instead of silently losing rows.
+ */
+export function warnIfIncompleteScan(
+  source: string,
+  scan: Partial<ScanResult> & Pick<ScanResult, "stopReason">,
+  limits: { cap: number; maxPages?: number }
+): void {
+  if (scan.stopReason === "exhausted") return;
+  console.warn(`[ingest:${source}] scan stopped early (${scan.stopReason}); window is incomplete`, {
+    event: "ingest.scan.incomplete",
+    source,
+    stopReason: scan.stopReason,
+    pages: scan.pages ?? 0,
+    scanned: scan.scanned ?? 0,
+    kept: scan.kept?.length ?? 0,
+    cap: limits.cap,
+    maxPages: limits.maxPages ?? 0,
+  });
+}
+
+/**
  * Request pages one at a time, filtering each as it arrives, until the kept
  * cap is reached, the page budget is spent, or a short page shows the source
  * has nothing more. Every call is bounded by `maxPages`.
+ *
+ * A short page whose candidates all fit under the cap reports `exhausted`
+ * even if the cap is now full, because nothing was left unread.
  */
 export async function scanForCandidates(opts: {
   fetchPage: (pageIndex: number) => Promise<RawInstrument[]>;
@@ -127,31 +274,60 @@ export async function scanForCandidates(opts: {
   maxPages: number;
   delayMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** Label for the incomplete-window warning. */
+  source?: string;
+  /** Absolute page index to start at (resume). Default 0. */
+  startPage?: number;
+  /** Candidates on the first page already kept by a previous run. */
+  skipCandidates?: number;
 }): Promise<ScanResult> {
   const { fetchPage, pageSize, cap, maxPages, delayMs = 0 } = opts;
   const sleep = opts.sleep ?? defaultDeps.sleep;
   const kept: RawInstrument[] = [];
   let scanned = 0;
   let pages = 0;
+  let pageIndex = Math.max(0, opts.startPage ?? 0);
+  let skip = Math.max(0, opts.skipCandidates ?? 0);
+  const finish = (
+    stopReason: ScanStopReason,
+    resume?: { page: number; skip: number }
+  ): ScanResult => {
+    const result: ScanResult = { kept, scanned, pages, stopReason };
+    if (resume) result.resume = resume;
+    warnIfIncompleteScan(opts.source ?? "scan", result, { cap, maxPages });
+    return result;
+  };
+
+  if (maxPages <= 0) return finish("page_budget", { page: pageIndex, skip });
+  if (cap <= 0) return finish("cap_reached", { page: pageIndex, skip });
 
   while (pages < maxPages) {
     if (pages > 0 && delayMs > 0) await sleep(delayMs);
-    const batch = await fetchPage(pages);
+    const batch = await fetchPage(pageIndex);
     pages += 1;
     scanned += batch.length;
 
-    for (const row of selectCandidates(batch).kept) {
-      if (kept.length >= cap) break;
+    const candidates = selectCandidates(batch).kept;
+    const alreadyKept = Math.min(skip, candidates.length);
+    skip = 0;
+    let taken = 0;
+    let overflow = 0;
+    for (const row of candidates.slice(alreadyKept)) {
+      if (kept.length >= cap) {
+        overflow += 1;
+        continue;
+      }
       kept.push(row);
+      taken += 1;
     }
-    if (kept.length >= cap) {
-      return { kept, scanned, pages, stopReason: "cap" };
+    if (overflow > 0) {
+      return finish("cap_reached", { page: pageIndex, skip: alreadyKept + taken });
     }
-    if (batch.length < pageSize) {
-      return { kept, scanned, pages, stopReason: "exhausted" };
-    }
+    if (batch.length < pageSize) return finish("exhausted");
+    pageIndex += 1;
+    if (kept.length >= cap) return finish("cap_reached", { page: pageIndex, skip: 0 });
   }
-  return { kept, scanned, pages, stopReason: "budget" };
+  return finish("page_budget", { page: pageIndex, skip: 0 });
 }
 
 /**
@@ -162,7 +338,13 @@ export async function scanForCandidates(opts: {
 export async function fetchCongressUntilCap(
   congress: number,
   cap: number,
-  opts: { maxPages: number; since?: Date | null; sleep?: ScheduleDeps["sleep"] }
+  opts: {
+    maxPages: number;
+    since?: Date | null;
+    sleep?: ScheduleDeps["sleep"];
+    startPage?: number;
+    skipCandidates?: number;
+  }
 ): Promise<ScanResult> {
   const fromDateTime = opts.since ? toCongressDateTime(opts.since) : undefined;
   return scanForCandidates({
@@ -170,6 +352,9 @@ export async function fetchCongressUntilCap(
     cap,
     maxPages: opts.maxPages,
     sleep: opts.sleep,
+    startPage: opts.startPage,
+    skipCandidates: opts.skipCandidates,
+    source: `congress.gov:${congress}`,
     fetchPage: (pageIndex) =>
       congressAdapter.fetch({
         congress,
@@ -189,6 +374,8 @@ export async function fetchOpenStatesUntilCap(
     since?: Date | null;
     sleep?: ScheduleDeps["sleep"];
     delayMs?: number;
+    startPage?: number;
+    skipCandidates?: number;
   }
 ): Promise<ScanResult> {
   const updatedSince = opts.since ? toOpenStatesDateTime(opts.since) : undefined;
@@ -198,6 +385,9 @@ export async function fetchOpenStatesUntilCap(
     maxPages: opts.maxPages,
     delayMs: opts.delayMs ?? OPENSTATES_PAGE_DELAY_MS,
     sleep: opts.sleep,
+    startPage: opts.startPage,
+    skipCandidates: opts.skipCandidates,
+    source: `openstates:${jurisdiction}`,
     fetchPage: (pageIndex) =>
       openStatesAdapter.fetch({
         jurisdiction,
@@ -216,12 +406,50 @@ export async function fetchOpenStatesUntilCap(
 export async function fetchLegiScanUntilCap(
   sessionId: string,
   cap: number,
-  fetchedBody?: unknown
-): Promise<CandidateScan> {
+  fetchedBody?: unknown,
+  opts: { skipCandidates?: number } = {}
+): Promise<CandidateScan & { stopReason: ScanStopReason; nextSkip: number | null }> {
   const { kept, scanned } = filterCandidates(
     fetchedBody === undefined ? await legiScanAdapter.fetch({ id: sessionId }) : mapLegiScanMasterList(fetchedBody)
   );
-  return { kept: kept.slice(0, cap), scanned };
+  const limit = cap > 0 ? cap : 0;
+  // Resume past candidates a capped earlier run already kept; start over once
+  // the offset runs past the (possibly shrunk) list.
+  const requested = Math.max(0, opts.skipCandidates ?? 0);
+  const skip = requested < kept.length ? requested : 0;
+  const end = skip + limit;
+  const capped = kept.length > end;
+  const result = {
+    kept: kept.slice(skip, end),
+    scanned,
+    stopReason: (capped ? "cap_reached" : "exhausted") as ScanStopReason,
+    nextSkip: capped ? end : null,
+  };
+  if (capped) {
+    warnIfIncompleteScan(
+      "legiscan",
+      { ...result, pages: 1, stopReason: "cap_reached" },
+      { cap: limit, maxPages: 1 }
+    );
+  }
+  return result;
+}
+
+/** LegiScan cursor: candidate offset into the session master list. */
+export function legiScanCursor(nextSkip: number | null): string | null {
+  return nextSkip === null ? null : JSON.stringify({ v: 1, skip: nextSkip });
+}
+
+export function decodeLegiScanCursor(raw: string | null | undefined): number {
+  if (!raw) return 0;
+  try {
+    const value = JSON.parse(raw) as { v?: number; skip?: unknown };
+    return value?.v === 1 && Number.isInteger(value.skip) && (value.skip as number) >= 0
+      ? (value.skip as number)
+      : 0;
+  } catch {
+    return 0;
+  }
 }
 
 /**
@@ -243,13 +471,17 @@ export async function runScheduledIngest(
 
   const congressSource = `congress.gov:${config.congress}`;
   results.push(
-    await runOne(congressSource, async () =>
-      fetchCongressUntilCap(config.congress, config.congressCap, {
+    await runOne(congressSource, async (run) => {
+      const plan = await planScan(congressSource, run.startedAt, deps);
+      const scan = await fetchCongressUntilCap(config.congress, config.congressCap, {
         maxPages,
-        since: await deps.lastSuccessfulRunAt(congressSource),
+        since: plan.since,
         sleep: deps.sleep,
-      })
-    )
+        startPage: plan.startPage,
+        skipCandidates: plan.skipCandidates,
+      });
+      return withCursor(plan, scan);
+    })
   );
 
   for (const jurisdiction of config.openStatesJurisdictions) {
@@ -268,15 +500,18 @@ export async function runScheduledIngest(
       continue;
     }
     results.push(
-      await runOne(source, async () => {
+      await runOne(source, async (run) => {
+        const plan = await planScan(source, run.startedAt, deps);
         const scan = await fetchOpenStatesUntilCap(jurisdiction, config.openStatesCap, {
           maxPages,
-          since: await deps.lastSuccessfulRunAt(source),
+          since: plan.since,
           sleep: deps.sleep,
+          startPage: plan.startPage,
+          skipCandidates: plan.skipCandidates,
         });
         const conflicts = await findSourceConflicts("openstates", scan.kept.map((row) => row.jurisdictionCode));
         if (conflicts.length) throw new SourceOverlapError(conflicts);
-        return scan;
+        return withCursor(plan, scan);
       })
     );
   }
@@ -305,9 +540,20 @@ export async function runScheduledIngest(
         await recordSkippedIngest("legiscan", "SourceOverlap");
         results.push({ source: "legiscan", ok: false, errorClass: "SourceOverlap" });
       } else {
-        results.push(await runOne("legiscan", () =>
-          fetchLegiScanUntilCap(sessionId, config.legiscanCap, body)
-        ));
+        results.push(await runOne("legiscan", async () => {
+          const last = deps.lastSuccessfulRun
+            ? await deps.lastSuccessfulRun("legiscan")
+            : null;
+          const scan = await fetchLegiScanUntilCap(sessionId, config.legiscanCap, body, {
+            skipCandidates: decodeLegiScanCursor(last?.cursorAt),
+          });
+          return {
+            kept: scan.kept,
+            scanned: scan.scanned,
+            stopReason: scan.stopReason,
+            cursorAt: legiScanCursor(scan.nextSkip),
+          };
+        }));
       }
     } catch (error) {
       const errorClass = classifyIngestError(error);
@@ -321,7 +567,7 @@ export async function runScheduledIngest(
 
 async function runOne(
   source: string,
-  fetchCandidates: () => Promise<CandidateScan>
+  fetchCandidates: (run: { id: string; startedAt: Date }) => Promise<IngestScan>
 ): Promise<ScheduledSourceResult> {
   try {
     const result = await runIngest(source, fetchCandidates);

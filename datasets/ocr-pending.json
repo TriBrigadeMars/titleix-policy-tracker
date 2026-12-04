@@ -1,0 +1,61 @@
+{
+  "slug": "ocr-pending",
+  "name": "OCR pending investigations (frozen snapshot)",
+  "sourceAgency": "U.S. Department of Education, Office for Civil Rights",
+  "sourceUrl": "https://ocrcas.ed.gov/open-investigations",
+  "license": "Public domain (U.S. federal government work)",
+  "redistributable": true,
+  "description": "Counts of open OCR investigations by state and basis of discrimination from the public pending-cases list, captured as a historical snapshot.",
+  "defaultScale": "STATE",
+  "pillars": ["title_ix", "title_vi", "ada_504"],
+  "metrics": [
+    {
+      "code": "open_investigations_total",
+      "label": "Open OCR investigations (all bases)",
+      "unit": "investigations",
+      "measureType": "ENFORCEMENT_PROCESS",
+      "higherIsWorse": null,
+      "interpretation": "Enforcement workload in a frozen historical snapshot, not a measure of discrimination. Always show the snapshot date.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": null
+    },
+    {
+      "code": "open_investigations_sex",
+      "label": "Open OCR investigations: sex (Title IX)",
+      "unit": "investigations",
+      "measureType": "ENFORCEMENT_PROCESS",
+      "higherIsWorse": null,
+      "interpretation": "Enforcement workload in a frozen historical snapshot, not a measure of discrimination. Always show the snapshot date.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": null
+    },
+    {
+      "code": "open_investigations_race_national_origin",
+      "label": "Open OCR investigations: race, color or national origin (Title VI)",
+      "unit": "investigations",
+      "measureType": "ENFORCEMENT_PROCESS",
+      "higherIsWorse": null,
+      "interpretation": "Enforcement workload in a frozen historical snapshot, not a measure of discrimination. Always show the snapshot date.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": null
+    },
+    {
+      "code": "open_investigations_disability",
+      "label": "Open OCR investigations: disability (Section 504 / Title II)",
+      "unit": "investigations",
+      "measureType": "ENFORCEMENT_PROCESS",
+      "higherIsWorse": null,
+      "interpretation": "Enforcement workload in a frozen historical snapshot, not a measure of discrimination. Always show the snapshot date.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": null
+    }
+  ],
+  "frozenAt": "2025-01-14T00:00:00.000Z",
+  "isCommunityMirror": false,
+  "provenanceNote": "Snapshot of the public pending-cases table as it stood when updates stopped (frozen 2025-01-14). Treat as historical; the UI must show the frozen date. A case listing several bases counts once in the total and once under each basis.",
+  "release": { "label": "2025-01-14-snapshot", "vintage": "2025-01-14", "releasedAt": null }
+}

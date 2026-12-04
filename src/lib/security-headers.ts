@@ -12,9 +12,14 @@ export function buildSecurityHeaders(options: {
     "default-src 'self'",
     `script-src 'self' 'unsafe-inline'${options.production ? "" : " 'unsafe-eval'"}`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: https:",
+    // blob: for MapLibre/pdf.js canvas exports and sprite images.
+    "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
+    // Network egress stays same-origin: all upstream fetches go through
+    // the server's SSRF-guarded proxy, never the browser.
     "connect-src 'self'",
+    // Self-hosted MapLibre GL + pdf.js module workers.
+    "worker-src 'self'",
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "form-action 'self' https://accounts.google.com",

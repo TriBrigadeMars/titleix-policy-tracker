@@ -84,8 +84,17 @@ describe.skipIf(!hasTestDatabase)("PATCH /api/instruments/[id] (Postgres)", () =
   function readInstrument() {
     return prisma.instrument.findUnique({
       where: { id: instrumentId },
-      include: { issueTags: true },
+      include: { issueTags: true, pillars: true },
     });
+  }
+
+  /** Title IX triage as stored on its InstrumentPillar row. */
+  async function titleIxTriage() {
+    const stored = await readInstrument();
+    const row = stored?.pillars.find((p) => p.pillarId === "title_ix");
+    return row
+      ? { triageStatus: row.triageStatus, relevanceConfidence: row.relevanceConfidence }
+      : null;
   }
 
   async function tagSlugs() {
@@ -137,7 +146,6 @@ describe.skipIf(!hasTestDatabase)("PATCH /api/instruments/[id] (Postgres)", () =
         identifier,
         title: "Original ingest title",
         status: "PROPOSED",
-        triageStatus: "UNREVIEWED",
       },
     });
     instrumentId = instrument.id;
@@ -169,8 +177,7 @@ describe.skipIf(!hasTestDatabase)("PATCH /api/instruments/[id] (Postgres)", () =
     );
     expect(response.status).toBe(200);
 
-    const stored = await readInstrument();
-    expect(stored).toMatchObject({
+    expect(await titleIxTriage()).toEqual({
       triageStatus: "RELEVANT",
       relevanceConfidence: 85,
     });
@@ -202,7 +209,7 @@ describe.skipIf(!hasTestDatabase)("PATCH /api/instruments/[id] (Postgres)", () =
 
     // The rejected request must not have mutated the row.
     const stored = await readInstrument();
-    expect(stored?.triageStatus).toBe("RELEVANT");
+    expect((await titleIxTriage())?.triageStatus).toBe("RELEVANT");
     expect(stored?.issueTags).toHaveLength(2);
   });
 
@@ -287,7 +294,9 @@ describe.skipIf(!hasTestDatabase)("PATCH /api/instruments/[id] (Postgres)", () =
       rawSummary: "Re-ingested summary.",
       // the source owns lifecycle status, so it is refreshed
       status: "EFFECTIVE",
-      // editor-owned fields survive the re-ingest
+    });
+    // editor-owned per-pillar fields survive the re-ingest
+    expect(await titleIxTriage()).toEqual({
       triageStatus: "RELEVANT",
       relevanceConfidence: 70,
     });

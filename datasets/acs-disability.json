@@ -1,0 +1,94 @@
+{
+  "slug": "acs-disability",
+  "name": "Census American Community Survey 5-Year disability tables (S1810, B18101, B18120)",
+  "sourceAgency": "U.S. Census Bureau, American Community Survey 5-Year Estimates",
+  "sourceUrl": "https://api.census.gov/data.html",
+  "license": "Public domain (U.S. federal government work); cite U.S. Census Bureau ACS 5-Year Estimates",
+  "redistributable": true,
+  "description": "Disability characteristics (S1810), sex by age by disability status (B18101) and employment status by disability status (B18120) at state and county scales, fetched from the Census Data API.",
+  "defaultScale": "STATE",
+  "pillars": ["ada_504"],
+  "metrics": [
+    {
+      "code": "disability_population",
+      "label": "Civilian noninstitutionalized population with a disability",
+      "unit": "people",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Survey estimate of people reporting at least one disability. Disability is a protected characteristic, not a harm measure; never rank places by it.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "S1810_C03_001E"
+    },
+    {
+      "code": "population_civilian_noninstitutional",
+      "label": "Total civilian noninstitutionalized population (disability universe)",
+      "unit": "people",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Denominator for disability share. Survey estimate, not a harm measure.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "S1810_C02_001E"
+    },
+    {
+      "code": "disability_share",
+      "label": "Share of the civilian noninstitutionalized population with a disability",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": null,
+      "interpretation": "Computed from S1810_C03_001E / S1810_C02_001E. Disability is a protected characteristic, not a harm measure. Compare places only when margins of error do not overlap.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": "S1810_C03_001E / S1810_C02_001E"
+    },
+    {
+      "code": "population_total_age_sex_disability",
+      "label": "Total population (sex by age by disability status universe)",
+      "unit": "people",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Universe total for B18101. Survey estimate, not a harm measure.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "B18101_001E"
+    },
+    {
+      "code": "population_total_employment_status",
+      "label": "Total civilian noninstitutionalized population (employment status universe)",
+      "unit": "people",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Universe total for B18120. Survey estimate, not a harm measure.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "B18120_001E"
+    },
+    {
+      "code": "employed_with_disability",
+      "label": "Employed civilians with a disability",
+      "unit": "people",
+      "measureType": "ADMIN_COUNT",
+      "higherIsWorse": null,
+      "interpretation": "Survey estimate for employed people with a disability. Interpret alongside the with-a-disability labor-force total; never rank places by it.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "B18120_008E"
+    },
+    {
+      "code": "disability_employment_share",
+      "label": "Share of civilians with a disability who are employed",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": null,
+      "interpretation": "Computed from B18120_008E / B18120_006E. An access indicator, not a harm measure. Compare places only when margins of error do not overlap.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "B18120_008E / B18120_006E"
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "Fetched from api.census.gov (ACS 5-Year). Each request names a table (S1810 subject table; B18101 and B18120 detail tables), a scale (STATE or COUNTY) and a 5-year vintage. Census sentinels (-666666666, -888888888, -999999999), blanks and nulls are stored as NULL with NOT_REPORTED, never 0. The two derived shares divide their numerator variable by their denominator variable only when both are reported. Variable positions follow the published table shells; verify them against the Census API variables metadata for the chosen vintage (notably B18120_006E/008E) before scheduling runs. An optional CENSUS_API_KEY is sent as a query parameter and stripped from stored URLs and errors.",
+  "release": { "label": "ACS 5-Year", "vintage": "variable", "releasedAt": null }
+}

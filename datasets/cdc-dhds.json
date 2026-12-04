@@ -1,0 +1,94 @@
+{
+  "slug": "cdc-dhds",
+  "name": "CDC Disability and Health Data System (state prevalence)",
+  "sourceAgency": "Centers for Disease Control and Prevention, Disability and Health Data System (DHDS)",
+  "sourceUrl": "https://data.cdc.gov/",
+  "license": "Public domain (U.S. federal government work); cite CDC DHDS",
+  "redistributable": true,
+  "description": "State-level prevalence of disability by type from the CDC Disability and Health Data System (DHDS), served through the key-free Socrata API at data.cdc.gov.",
+  "defaultScale": "STATE",
+  "pillars": ["ada_504"],
+  "metrics": [
+    {
+      "code": "disability_any",
+      "label": "Adults with any disability",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": null,
+      "interpretation": "Survey prevalence estimate, not a harm measure. Compare jurisdictions only when 95% confidence intervals do not overlap. Blank and suppressed cells are stored as NULL, never 0.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": "any disability"
+    },
+    {
+      "code": "disability_hearing",
+      "label": "Adults with a hearing disability",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": null,
+      "interpretation": "Survey prevalence estimate, not a harm measure. Compare jurisdictions only when 95% confidence intervals do not overlap.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "hearing disability"
+    },
+    {
+      "code": "disability_vision",
+      "label": "Adults with a vision disability",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": null,
+      "interpretation": "Survey prevalence estimate, not a harm measure. Compare jurisdictions only when 95% confidence intervals do not overlap.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "vision disability"
+    },
+    {
+      "code": "disability_cognitive",
+      "label": "Adults with a cognitive disability",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": null,
+      "interpretation": "Survey prevalence estimate, not a harm measure. Compare jurisdictions only when 95% confidence intervals do not overlap.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "cognitive disability"
+    },
+    {
+      "code": "disability_mobility",
+      "label": "Adults with a mobility disability",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": null,
+      "interpretation": "Survey prevalence estimate, not a harm measure. Compare jurisdictions only when 95% confidence intervals do not overlap.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "mobility disability"
+    },
+    {
+      "code": "disability_self_care",
+      "label": "Adults with a self-care disability",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": null,
+      "interpretation": "Survey prevalence estimate, not a harm measure. Compare jurisdictions only when 95% confidence intervals do not overlap.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "self-care disability"
+    },
+    {
+      "code": "disability_independent_living",
+      "label": "Adults with an independent living disability",
+      "unit": "percent",
+      "measureType": "SURVEY_PREVALENCE",
+      "higherIsWorse": null,
+      "interpretation": "Survey prevalence estimate, not a harm measure. Compare jurisdictions only when 95% confidence intervals do not overlap.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "independent living disability"
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "Rows come from the DHDS Socrata resource; the resource ID is not baked in (Socrata IDs change between releases), so live runs must pass a resourceId or set CDC_DHDS_RESOURCE_ID. Field names in DEFAULT_DHDS_FIELDS are defaults and can be overridden. Each metric's sourceColumn is a case-insensitive phrase matched against the indicator text, longest phrase first. Suppressed, missing and non-numeric values are stored as NULL with a suppression code, never 0. Verify the resource ID, field names and indicator wording against the live resource metadata before scheduling runs.",
+  "release": { "label": "latest", "vintage": "latest", "releasedAt": null }
+}

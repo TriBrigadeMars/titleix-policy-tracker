@@ -201,9 +201,9 @@ export function describeSkipReason(reason: UpdateSkipReason): string {
       return "update provider in app-update.yml is not supported; automatic updates are disabled";
     case "feed-url-missing":
       return "generic update feed declared no url; automatic updates are disabled";
-        case "signature-verification-unsupported":
-          return "this build's update provider cannot verify installer signatures; automatic updates are disabled";
-      }
+    case "signature-verification-unsupported":
+      return "this build's update provider cannot verify installer signatures; automatic updates are disabled";
+  }
 }
 
 /**
@@ -230,4 +230,164 @@ export function shouldOfferUpdate(
     return false;
   }
   return result > 0;
+}
+
+// ── Schema-version downgrade guard ─────────────────────────
+//
+// The local database records every applied migration directory name in
+// `_local_migrations`. A binary only knows the migrations it shipped with, so
+// an applied name it does not recognise means the database was last opened by
+// a newer build. Opening it anyway is unsafe: the older binary's Prisma
+// client would query columns a newer migration dropped (for example
+// `instruments.triage_status` / `relevance_confidence`, removed by
+// 20261203060000_drop_legacy_instrument_triage) and could write rows the
+// newer schema no longer expects. Migrations are forward-only, so the only
+// safe remedy is to upgrade the app.
+//
+// The check is pure so it can be shared by the TypeScript bootstrap
+// (src/lib/local-runtime/pglite-bootstrap.ts) and unit tested here; the
+// packaged plain-CommonJS server (scripts/local-server-entry.cjs) mirrors it
+// and reports through the same marker line on stderr.
+
+/** Process exit code the local server uses for a refused newer database (EX_CONFIG). */
+export const SCHEMA_DOWNGRADE_EXIT_CODE = 78;
+
+/** Prefix of the single stderr line that reports a refused newer database. */
+export const SCHEMA_DOWNGRADE_MARKER = "TITLEIX_SCHEMA_DOWNGRADE";
+
+export type SchemaCompatibility =
+  | {
+      kind: "COMPATIBLE";
+      /** Known migrations not yet applied, in apply (lexical) order. */
+      pending: string[];
+    }
+  | {
+      kind: "DATABASE_NEWER";
+      /** Applied migrations this binary does not ship, sorted. */
+      unknownMigrations: string[];
+      /** Newest migration this binary ships, or null when it ships none. */
+      newestKnownMigration: string | null;
+    };
+
+/**
+ * Compare the migrations recorded in the database with the ones this binary
+ * ships. Any applied name outside the known set makes the database newer than
+ * the binary — including a name that sorts *before* the newest known one,
+ * since a renamed or back-dated migration is just as unknown to this schema.
+ */
+export function evaluateSchemaCompatibility(
+  appliedMigrations: Iterable<string>,
+  knownMigrations: Iterable<string>,
+): SchemaCompatibility {
+  const known = [...new Set(knownMigrations)].sort();
+  const knownSet = new Set(known);
+  const applied = new Set(appliedMigrations);
+
+  const unknownMigrations = [...applied].filter((name) => !knownSet.has(name)).sort();
+  if (unknownMigrations.length > 0) {
+    return {
+      kind: "DATABASE_NEWER",
+      unknownMigrations,
+      newestKnownMigration: known.length > 0 ? known[known.length - 1] : null,
+    };
+  }
+
+  return { kind: "COMPATIBLE", pending: known.filter((name) => !applied.has(name)) };
+}
+
+/** User-facing explanation shown when a newer database is refused. */
+export function describeSchemaDowngrade(unknownMigrations: readonly string[]): string {
+  const list = unknownMigrations.length > 0 ? ` (${unknownMigrations.join(", ")})` : "";
+  return (
+    "Your local Title IX database was last opened by a newer version of this " +
+    "app and uses a database schema this version does not understand" +
+    `${list}. To protect your data, this version will not open it. ` +
+    "Please install the latest version of the desktop app and open it again. " +
+    "Your data has not been changed."
+  );
+}
+
+/** One-line machine-readable report written to stderr by the local server. */
+export function formatSchemaDowngradeReport(unknownMigrations: readonly string[]): string {
+  return `${SCHEMA_DOWNGRADE_MARKER} ${JSON.stringify({ unknownMigrations: [...unknownMigrations] })}`;
+}
+
+/**
+ * Find a schema-downgrade report in arbitrary text (an error message or a
+ * stderr tail) and return its unknown migration names, or null when the text
+ * carries no report. A marker with an unreadable payload still counts as a
+ * downgrade, with an empty list, so the user sees the upgrade instruction
+ * rather than a generic startup error.
+ */
+const SCHEMA_DOWNGRADE_TOKEN = new RegExp(
+  `(^|[^A-Za-z0-9_])${SCHEMA_DOWNGRADE_MARKER}(?![A-Za-z0-9_])`,
+);
+
+export function parseSchemaDowngradeReport(text: string | null | undefined): string[] | null {
+  if (!text) return null;
+
+  // Walk every token-bounded marker so a longer identifier (e.g.
+  // TITLEIX_SCHEMA_DOWNGRADE_CHECK) is ignored, and so a real report can
+  // still be found after arbitrary log noise — including Windows CRLF.
+  let searchFrom = 0;
+  let sawMarker = false;
+  while (searchFrom < text.length) {
+    const slice = text.slice(searchFrom);
+    const token = SCHEMA_DOWNGRADE_TOKEN.exec(slice);
+    if (!token) break;
+    sawMarker = true;
+    const markerAt = searchFrom + token.index + token[1].length;
+    const rest = text.slice(markerAt + SCHEMA_DOWNGRADE_MARKER.length);
+    // Same line, or one wrapping newline (LF / CRLF), then a single-line JSON
+    // object. Later `{...}` log lines are not consumed.
+    const payload = /^[ \t]*(?:\r\n|\n|\r)?[ \t]*(\{[^\r\n]*\})/.exec(rest);
+    if (payload) {
+      try {
+        const parsed = JSON.parse(payload[1]) as { unknownMigrations?: unknown };
+        if (Array.isArray(parsed.unknownMigrations)) {
+          return parsed.unknownMigrations.filter(
+            (name): name is string => typeof name === "string",
+          );
+        }
+      } catch {
+        // Malformed payload: keep scanning for a later well-formed report.
+      }
+    }
+    searchFrom = markerAt + SCHEMA_DOWNGRADE_MARKER.length;
+  }
+
+  return sawMarker ? [] : null;
+}
+
+/**
+ * Parse the error surfaced by the desktop's managed local server. Exit code 78
+ * is reserved for this guard, so it remains a reliable fallback when a stderr
+ * buffer or chunk boundary loses even part of the marker itself.
+ */
+const SCHEMA_DOWNGRADE_EXIT = new RegExp(
+  `\\b(?:code\\s*[:=]|exit\\s+code(?:\\s*[:=])?)\\s*${SCHEMA_DOWNGRADE_EXIT_CODE}(?![A-Za-z0-9_])`,
+  "i",
+);
+
+export function parseSchemaDowngradeStartupError(
+  text: string | null | undefined,
+): string[] | null {
+  const report = parseSchemaDowngradeReport(text);
+  if (report !== null) return report;
+  return text && SCHEMA_DOWNGRADE_EXIT.test(text) ? [] : null;
+}
+
+/** Thrown by the local bootstrap instead of opening a newer database. */
+export class SchemaDowngradeError extends Error {
+  readonly unknownMigrations: string[];
+  readonly newestKnownMigration: string | null;
+
+  constructor(unknownMigrations: readonly string[], newestKnownMigration: string | null) {
+    super(
+      `${formatSchemaDowngradeReport(unknownMigrations)}\n${describeSchemaDowngrade(unknownMigrations)}`,
+    );
+    this.name = "SchemaDowngradeError";
+    this.unknownMigrations = [...unknownMigrations];
+    this.newestKnownMigration = newestKnownMigration;
+  }
 }

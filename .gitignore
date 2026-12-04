@@ -11,3 +11,4 @@ local-bundle/
 .env.desktop
 
 tsconfig.tsbuildinfo
+dev-server.log

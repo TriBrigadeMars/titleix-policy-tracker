@@ -1,10 +1,14 @@
 import type { UserRole } from "@/lib/roles";
+import type {
+  InstrumentStatusValue,
+  InstrumentTypeValue,
+} from "@/lib/view-state";
 
 export interface Jurisdiction {
   id: string;
   code: string;
   name: string;
-  level: "FEDERAL" | "STATE";
+  level: "FEDERAL" | "STATE" | "COUNTY" | "MUNICIPAL" | "SCHOOL_DISTRICT";
 }
 
 export interface IssueTag {
@@ -15,16 +19,17 @@ export interface IssueTag {
   description: string | null;
 }
 
-export type InstrumentType = "BILL" | "STATUTE" | "REGULATION";
+/**
+ * "BILL" | "STATUTE" | "REGULATION" | "GUIDANCE" | "EXECUTIVE_ORDER" |
+ * "LITIGATION" | "ORDINANCE" — derived from `INSTRUMENT_TYPES`.
+ */
+export type InstrumentType = InstrumentTypeValue;
 
-export type InstrumentStatus =
-  | "PROPOSED"
-  | "PASSED"
-  | "EFFECTIVE"
-  | "ENJOINED"
-  | "FAILED"
-  | "VETOED"
-  | "REPEALED";
+/**
+ * "PROPOSED" | "PASSED" | "EFFECTIVE" | "ENJOINED" | "FAILED" | "VETOED" |
+ * "REPEALED" — derived from `STATUSES` in `src/lib/view-state.ts`.
+ */
+export type InstrumentStatus = InstrumentStatusValue;
 
 export type TriageStatus = "UNREVIEWED" | "RELEVANT" | "NOT_RELEVANT";
 
@@ -35,6 +40,7 @@ export interface Instrument {
   identifier: string;
   title: string;
   status: InstrumentStatus;
+  /** Effective triage for the requested pillar (from `InstrumentPillar`). */
   triageStatus: TriageStatus;
   source?: string | null;
   sourceId?: string | null;
@@ -80,6 +86,11 @@ export interface HeatmapSummary {
   issueTagCount: number;
   cellNoteCount: number;
   totalIssueTags: number;
+  /**
+   * Relevant count with only the review-state clamp applied. Present only when
+   * a non-default view filter produced `relevantCount`.
+   */
+  unfilteredCount?: number;
 }
 
 export interface UserSummary {

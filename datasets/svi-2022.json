@@ -1,0 +1,72 @@
+{
+  "slug": "svi-2022",
+  "name": "CDC/ATSDR Social Vulnerability Index 2022 (county)",
+  "sourceAgency": "CDC/ATSDR Geospatial Research, Analysis, and Services Program",
+  "sourceUrl": "https://www.atsdr.cdc.gov/placeandhealth/svi/index.html",
+  "license": "Public domain (U.S. federal government work); cite CDC/ATSDR SVI 2022",
+  "redistributable": true,
+  "description": "County percentile rankings of social vulnerability, overall and by theme.",
+  "defaultScale": "COUNTY",
+  "pillars": ["title_ix"],
+  "metrics": [
+    {
+      "code": "svi_overall",
+      "label": "SVI overall percentile ranking",
+      "unit": "percentile (0-1)",
+      "measureType": "COMPOSITE_INDEX",
+      "higherIsWorse": true,
+      "interpretation": "Percentile rank among U.S. counties; higher means more socially vulnerable. Context for need, not a measure of violence.",
+      "description": null,
+      "isDefault": true,
+      "sourceColumn": "RPL_THEMES"
+    },
+    {
+      "code": "svi_socioeconomic",
+      "label": "SVI theme 1: socioeconomic status",
+      "unit": "percentile (0-1)",
+      "measureType": "COMPOSITE_INDEX",
+      "higherIsWorse": true,
+      "interpretation": "Percentile rank among U.S. counties; higher means more vulnerable.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "RPL_THEME1"
+    },
+    {
+      "code": "svi_household",
+      "label": "SVI theme 2: household characteristics",
+      "unit": "percentile (0-1)",
+      "measureType": "COMPOSITE_INDEX",
+      "higherIsWorse": true,
+      "interpretation": "Percentile rank among U.S. counties; higher means more vulnerable.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "RPL_THEME2"
+    },
+    {
+      "code": "svi_minority_status",
+      "label": "SVI theme 3: racial and ethnic minority status",
+      "unit": "percentile (0-1)",
+      "measureType": "COMPOSITE_INDEX",
+      "higherIsWorse": true,
+      "interpretation": "Percentile rank among U.S. counties; higher means more vulnerable.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "RPL_THEME3"
+    },
+    {
+      "code": "svi_housing_transportation",
+      "label": "SVI theme 4: housing type and transportation",
+      "unit": "percentile (0-1)",
+      "measureType": "COMPOSITE_INDEX",
+      "higherIsWorse": true,
+      "interpretation": "Percentile rank among U.S. counties; higher means more vulnerable.",
+      "description": null,
+      "isDefault": false,
+      "sourceColumn": "RPL_THEME4"
+    }
+  ],
+  "frozenAt": null,
+  "isCommunityMirror": false,
+  "provenanceNote": "Parsed from the SVI 2022 U.S. county CSV. -999 cells are stored as NOT_REPORTED with a NULL value.",
+  "release": { "label": "2022", "vintage": "2022", "releasedAt": null }
+}

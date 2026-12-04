@@ -106,7 +106,7 @@ describe.skipIf(!hasTestDatabase)("upsertInstruments (Postgres)", () => {
     const original = await prisma.instrument.create({ data: {
       jurisdictionId: stateId, type: "BILL", identifier: oldIdentifier,
       title: "Original", status: "PROPOSED", source: "legiscan", sourceId: id("source"),
-      triageStatus: "NOT_RELEVANT", relevanceConfidence: 37,
+      pillars: { create: [{ pillarId: "title_ix", triageStatus: "NOT_RELEVANT", relevanceConfidence: 37 }] },
       notes: { create: { body: "Editor verification" } },
     } });
     const tag = await prisma.issueTag.create({ data: { slug: id("tag"), label: "Test tag", sortOrder: 99 } });
@@ -115,8 +115,9 @@ describe.skipIf(!hasTestDatabase)("upsertInstruments (Postgres)", () => {
       const before = await prisma.instrument.count({ where: { jurisdictionId: stateId } });
       await upsertInstruments([rawRow({ jurisdictionCode: stateCode, identifier: newIdentifier,
         source: "legiscan", sourceId: id("source"), title: "Revised source title", status: "PASSED" })]);
-      const updated = await prisma.instrument.findUniqueOrThrow({ where: { id: original.id }, include: { issueTags: true, notes: true } });
-      expect(updated).toMatchObject({ identifier: newIdentifier, title: "Revised source title", status: "PASSED", triageStatus: "NOT_RELEVANT", relevanceConfidence: 37 });
+      const updated = await prisma.instrument.findUniqueOrThrow({ where: { id: original.id }, include: { issueTags: true, notes: true, pillars: true } });
+      expect(updated).toMatchObject({ identifier: newIdentifier, title: "Revised source title", status: "PASSED" });
+      expect(updated.pillars.find((p) => p.pillarId === "title_ix")).toMatchObject({ triageStatus: "NOT_RELEVANT", relevanceConfidence: 37 });
       expect(updated.issueTags.map((t) => t.issueTagId)).toEqual([tag.id]);
       expect(updated.notes.map((n) => n.body)).toEqual(["Editor verification"]);
       expect(await prisma.instrument.count({ where: { jurisdictionId: stateId } })).toBe(before);
@@ -269,13 +270,11 @@ describe.skipIf(!hasTestDatabase)("upsertInstruments (Postgres)", () => {
     const created = await findByKey(fedId, "BILL", identifier);
     expect(created).not.toBeNull();
 
-    await prisma.instrument.update({
-      where: { id: created!.id },
-      data: {
-              triageStatus: "RELEVANT",
-              relevanceConfidence: 85,
-            },
-          });
+    await prisma.instrumentPillar.upsert({
+      where: { instrumentId_pillarId: { instrumentId: created!.id, pillarId: "title_ix" } },
+      create: { instrumentId: created!.id, pillarId: "title_ix", triageStatus: "RELEVANT", relevanceConfidence: 85 },
+      update: { triageStatus: "RELEVANT", relevanceConfidence: 85 },
+    });
 
     await upsertInstruments([
       rawRow({
@@ -291,9 +290,12 @@ describe.skipIf(!hasTestDatabase)("upsertInstruments (Postgres)", () => {
         expect(stored).toMatchObject({
           title: "Re-ingested title",
           status: "EFFECTIVE",
-          triageStatus: "RELEVANT",
-          relevanceConfidence: 85,
         });
+        expect(
+          await prisma.instrumentPillar.findUnique({
+            where: { instrumentId_pillarId: { instrumentId: created!.id, pillarId: "title_ix" } },
+          })
+        ).toMatchObject({ triageStatus: "RELEVANT", relevanceConfidence: 85 });
       });
 
   it("skips rows with an unknown jurisdiction code and ingests the rest", async () => {

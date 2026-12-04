@@ -2,6 +2,14 @@ import type { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/db";
 import type { Instrument } from "@/types";
+import {
+  CITATION_SCORE,
+  enabledPillarsFromEnv,
+  matchPillars,
+  PILLAR_IDS,
+  type PillarId,
+  type PillarMatch,
+} from "./pillar-rules";
 
 /**
  * A raw instrument as produced by an ingest adapter, before jurisdiction codes
@@ -21,6 +29,16 @@ export interface RawInstrument {
   effectiveAt: string | null;
   sourceUrl: string | null;
   rawSummary: string | null;
+  /** Settings the instrument reaches (`k12`, `postsec`, `employment`), if known. */
+  settings?: string[];
+  /** Public comment deadline (proposed rules): ISO-8601 text or a Date. */
+  commentsCloseAt?: string | Date | null;
+  /**
+   * Pillars the adapter itself attributes the row to (e.g. a CFR-part map),
+   * merged with local text matches. A pillar present only here is recorded
+   * with {@link CITATION_SCORE} and no matched terms.
+   */
+  pillars?: readonly PillarId[];
 }
 
 export type IngestOptions = Record<string, string | number>;
@@ -39,14 +57,26 @@ export interface IngestResult {
   total: number;
   upserted: number;
   skipped: number;
+  /** Upserted rows per matched pillar id, e.g. `{ title_ix: 12 }`. */
+  pillarCounts: Record<string, number>;
+}
+
+export interface UpsertInstrumentsOptions {
+  /**
+   * Pillar matches aligned with `rows` (`matches[i]` for `rows[i]`), e.g.
+   * from `selectPillarCandidates`. When omitted, rows are matched locally
+   * against `enabledPillars`.
+   */
+  matches?: readonly (readonly PillarMatch[])[];
+  enabledPillars?: readonly PillarId[];
 }
 
 /** Upstream fetch calls are capped so a hung API cannot stall an ingest. */
 export const FETCH_TIMEOUT_MS = 10_000;
 
-export function parseSafeDate(value: string | null | undefined): Date | null {
+export function parseSafeDate(value: string | Date | null | undefined): Date | null {
   if (!value) return null;
-  const parsed = new Date(value);
+  const parsed = value instanceof Date ? new Date(value.getTime()) : new Date(value);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
@@ -75,6 +105,7 @@ function upsertOperation(
   const introducedAt = parseSafeDate(row.introducedAt);
   const passedAt = parseSafeDate(row.passedAt);
   const effectiveAt = parseSafeDate(row.effectiveAt);
+  const commentsCloseAt = parseSafeDate(row.commentsCloseAt);
 
   const updateData: Prisma.InstrumentUncheckedUpdateInput = {
     identifier: row.identifier,
@@ -95,6 +126,8 @@ function upsertOperation(
   if (introducedAt) updateData.introducedAt = introducedAt;
   if (passedAt) updateData.passedAt = passedAt;
   if (effectiveAt) updateData.effectiveAt = effectiveAt;
+  if (commentsCloseAt) updateData.commentsCloseAt = commentsCloseAt;
+  // `settings` is editor-owned after creation: re-ingest never rewrites it.
 
   if (existingId) {
     return tx.instrument.update({ where: { id: existingId }, data: updateData });
@@ -114,18 +147,58 @@ function upsertOperation(
       identifier: row.identifier,
       title: row.title,
       status: row.status,
-      triageStatus: "UNREVIEWED",
       source: row.source ?? null,
       sourceId: row.sourceId ?? null,
       introducedAt,
       passedAt,
       effectiveAt,
+      commentsCloseAt,
+      settings: row.settings ?? [],
       sourceUrl: row.sourceUrl,
       rawSummary: row.rawSummary,
       lastCheckedAt: now,
     },
     update: updateData,
   });
+}
+
+/**
+ * Record machine-owned match data for each matched pillar. Editor-owned
+ * fields (`triageStatus`, `relevanceConfidence`, `stance`) are written only
+ * when the row is first created (as UNREVIEWED / no confidence / UNCODED) and
+ * are never touched on update, so an editor's RELEVANT / NOT_RELEVANT
+ * survives every re-ingest.
+ *
+ * An instrument with no pillar rows is implicitly Title IX UNREVIEWED. When
+ * ingest gives it only non-Title-IX matches it becomes pillar-managed and
+ * leaves the Title IX queue: an unreviewed row that no longer matches Title IX
+ * rules does not need to stay there.
+ */
+async function upsertPillarRows(
+  tx: Prisma.TransactionClient,
+  instrument: { id: string },
+  matches: readonly PillarMatch[]
+): Promise<void> {
+  if (matches.length === 0) return;
+  for (const match of matches) {
+    await tx.instrumentPillar.upsert({
+      where: {
+        instrumentId_pillarId: { instrumentId: instrument.id, pillarId: match.pillarId },
+      },
+      create: {
+        instrumentId: instrument.id,
+        pillarId: match.pillarId,
+        triageStatus: "UNREVIEWED",
+        relevanceConfidence: null,
+        matchScore: match.score,
+        matchedTerms: [...match.terms],
+      },
+      update: {
+        matchScore: match.score,
+        matchedTerms: [...match.terms],
+      },
+    });
+  }
 }
 
 /**
@@ -138,8 +211,8 @@ function upsertOperation(
  * owns `status`: it is the source-of-record lifecycle state and is refreshed
  * every time, so a bill that advanced upstream is not frozen locally. There is
  * no editorial status override in the product, so no override layer is needed.
- * Editor-owned triage fields (triageStatus, relevanceConfidence) are never
- * touched on update. Rows whose jurisdiction code is not in the database are
+ * Editor-owned per-pillar triage fields on `InstrumentPillar` (triageStatus,
+ * relevanceConfidence, stance) are never touched on update. Rows whose jurisdiction code is not in the database are
  * skipped.
  *
  * Writes are batched into {@link INGEST_CHUNK_SIZE}-row `$transaction`s, and
@@ -155,11 +228,27 @@ function upsertOperation(
  * thousands of rows) does not hold several copies of the whole batch in memory.
  */
 export async function upsertInstruments(
-  rows: RawInstrument[]
+  rows: RawInstrument[],
+  opts: UpsertInstrumentsOptions = {}
 ): Promise<IngestResult> {
   if (rows.length === 0) {
-    return { total: 0, upserted: 0, skipped: 0 };
+    return { total: 0, upserted: 0, skipped: 0, pillarCounts: {} };
   }
+  const enabledPillars = opts.enabledPillars ?? enabledPillarsFromEnv();
+  const matchesFor = (row: RawInstrument, index: number): readonly PillarMatch[] => {
+    const base =
+      opts.matches?.[index] ?? matchPillars(row.title, row.rawSummary, enabledPillars);
+    const hinted = (row.pillars ?? []).filter(
+      (id) => enabledPillars.includes(id) && !base.some((m) => m.pillarId === id)
+    );
+    if (hinted.length === 0) return base;
+    const merged = [
+      ...base,
+      ...hinted.map((pillarId) => ({ pillarId, score: CITATION_SCORE, terms: [] })),
+    ];
+    return PILLAR_IDS.flatMap((id) => merged.filter((m) => m.pillarId === id));
+  };
+  const pillarCounts: Record<string, number> = {};
 
   const codes = [...new Set(rows.map((r) => r.jurisdictionCode))];
   const jurisdictions = await prisma.jurisdiction.findMany({
@@ -171,15 +260,20 @@ export async function upsertInstruments(
   const now = new Date();
   let upserted = 0;
 
+  let offset = 0;
   for (const batch of chunk(rows)) {
+    const batchOffset = offset;
+    offset += batch.length;
     // Resolve jurisdiction ids per chunk; drop rows whose code is unknown.
-    const resolved: Array<RawInstrument & { jurisdictionId: string }> = [];
-    for (const row of batch) {
+    const resolved: Array<
+      RawInstrument & { jurisdictionId: string; matches: readonly PillarMatch[] }
+    > = [];
+    batch.forEach((row, i) => {
       const jurisdictionId = codeToId.get(row.jurisdictionCode);
       if (jurisdictionId) {
-        resolved.push({ ...row, jurisdictionId });
+        resolved.push({ ...row, jurisdictionId, matches: matchesFor(row, batchOffset + i) });
       }
-    }
+    });
 
     if (resolved.length === 0) continue;
 
@@ -196,17 +290,46 @@ export async function upsertInstruments(
           const key = row.source && row.sourceId ? JSON.stringify([row.source, row.sourceId]) : null;
           const instrument = await upsertOperation(tx, row, now, key ? bySource.get(key) : undefined);
           if (key) bySource.set(key, instrument.id);
+          await upsertPillarRows(tx, instrument, row.matches);
         }
       },
       { timeout: 30_000 }
     );
 
     upserted += resolved.length;
+    for (const row of resolved) {
+      for (const match of row.matches) {
+        pillarCounts[match.pillarId] = (pillarCounts[match.pillarId] ?? 0) + 1;
+      }
+    }
   }
 
   return {
     total: rows.length,
     upserted,
     skipped: rows.length - upserted,
+    pillarCounts,
   };
 }
+
+/**
+ * Federal Register adapter. Loaded lazily so this module can keep exporting
+ * `FETCH_TIMEOUT_MS` / types that `federal-register.ts` imports.
+ */
+export const federalRegisterAdapter: IngestAdapter = {
+  name: "federalregister",
+  async fetch(opts) {
+    const { federalRegisterAdapter: adapter } = await import("./federal-register");
+    return adapter.fetch(opts);
+  },
+};
+
+export const courtListenerAdapter: IngestAdapter = {
+  name: "courtlistener",
+  async fetch(opts) {
+    const { courtListenerAdapter: adapter } = await import("./courtlistener");
+    return adapter.fetch(opts);
+  },
+};
+
+export { LITIGATION_REFERENCE_LINKS } from "./courtlistener";

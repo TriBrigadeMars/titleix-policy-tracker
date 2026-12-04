@@ -8,24 +8,12 @@ import {
   protocol,
   safeStorage,
   screen,
+  session,
   shell,
   type MenuItemConstructorOptions,
   type WebContents,
 } from "electron";
 
-import type { IngestKeyName } from "./keyring";
-
-interface ApiKeysBridge {
-  getStatus(): Promise<Record<IngestKeyName, boolean>>;
-  saveKeys(updates: Partial<Record<IngestKeyName, string>>): Promise<{ ok: boolean; error?: string }>;
-  close(): void;
-}
-declare global {
-  interface Window {
-    apiKeysBridge: ApiKeysBridge;
-    overlay: HTMLDivElement | null;
-  }
-}
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -48,8 +36,10 @@ import {
   readIngestKeysFromKeyring,
 } from "./keyring";
 import {
+  isPermittedDownload,
   proxyCustomSchemeToSocket,
   resolveShellConfigDir,
+  sanitizeDownloadFilename,
   startManagedLocalServer,
   type ManagedLocalServer,
 } from "./local-runtime";
@@ -62,7 +52,11 @@ import {
   windowOpenDecision,
 } from "./security";
 import { resolveInitialBounds, type WindowBounds } from "./window-state";
-import { describeSkipReason } from "./update-policy";
+import {
+  describeSchemaDowngrade,
+  describeSkipReason,
+  parseSchemaDowngradeStartupError,
+} from "./update-policy";
 import { initAutoUpdates, resolveUpdatePlan } from "./updater";
 import { listSystemFonts } from "./system-fonts";
 
@@ -143,6 +137,58 @@ const authOrigins = authAllowlistOrigins(appOrigin ?? "");
 const authFlowGuard = createAuthFlowGuard();
 
 const PRELOAD_PATH = path.join(__dirname, "preload.js");
+const API_KEYS_PRELOAD_PATH = path.join(__dirname, "api-keys-preload.js");
+const API_KEYS_DIALOG_PATH = path.join(__dirname, "api-keys-dialog.html");
+
+let apiKeysWindow: BrowserWindow | null = null;
+
+/**
+ * Open the API-keys modal (bundled `api-keys-dialog.html` with its own
+ * sandboxed `api-keys-preload.js`). The dialog window gets the same
+ * navigation guards as every other web contents via `web-contents-created`.
+ */
+function openApiKeysDialog(): void {
+  if (apiKeysWindow !== null && !apiKeysWindow.isDestroyed()) {
+    apiKeysWindow.focus();
+    return;
+  }
+  const parent =
+    mainWindow !== null && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const win = new BrowserWindow({
+    title: "Configure API Keys",
+    width: 520,
+    height: 660,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    autoHideMenuBar: true,
+    show: false,
+    parent,
+    modal: parent !== undefined,
+    // `api-keys-preload.js` requires node:fs/node:crypto (via ./keyring),
+    // which is impossible in a sandboxed preload, so the renderer sandbox is
+    // disabled for this window. It loads only bundled local content, and the
+    // page still gets no Node access (contextIsolation on, nodeIntegration
+    // off) beyond the contextBridge-exposed apiKeysBridge methods.
+    webPreferences: {
+      preload: API_KEYS_PRELOAD_PATH,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  apiKeysWindow = win;
+  win.once("ready-to-show", () => {
+    if (!win.isDestroyed()) win.show();
+  });
+  win.on("closed", () => {
+    if (apiKeysWindow === win) apiKeysWindow = null;
+  });
+  win.loadFile(API_KEYS_DIALOG_PATH).catch((error) => {
+    console.error("Failed to load API keys dialog:", error);
+    if (!win.isDestroyed()) win.destroy();
+  });
+}
 
 /** `webPreferences` for the main window and every in-app child window. */
 function appWebPreferences() {
@@ -232,6 +278,45 @@ function attachNavigationGuards(contents: WebContents): void {
   });
 }
 
+/**
+ * Origin-checked download policy for the default session (shared by the main
+ * window and every in-app child window). Downloads must come from the app
+ * origin (see `isPermittedDownload`); anything else is cancelled before a
+ * byte is written. Permitted downloads always go through the save dialog,
+ * pre-filled with a sanitized name in the user's Downloads folder, so nothing
+ * is ever written silently or outside a user-chosen location.
+ */
+function registerDownloadGuard(): void {
+  session.defaultSession.on("will-download", (_event, item, contents) => {
+    const downloadUrl = item.getURL();
+    let urlChain: string[] = [];
+    try {
+      urlChain =
+        typeof item.getURLChain === "function" ? item.getURLChain() : [];
+    } catch {
+      urlChain = [];
+    }
+    let initiatorUrl: string | null = null;
+    try {
+      initiatorUrl = contents && !contents.isDestroyed() ? contents.getURL() : null;
+    } catch {
+      initiatorUrl = null;
+    }
+    if (
+      !isPermittedDownload(downloadUrl, appOrigin, initiatorUrl, urlChain)
+    ) {
+      console.warn("Blocked download from unexpected origin");
+      item.cancel();
+      return;
+    }
+    const fileName = sanitizeDownloadFilename(item.getFilename());
+    item.setSaveDialogOptions({
+      title: "Save Download",
+      defaultPath: path.join(app.getPath("downloads"), fileName),
+    });
+  });
+}
+
 const OFFLINE_PAGE_FILE_NAME = "offline.html";
 const offlinePagePath = path.join(__dirname, OFFLINE_PAGE_FILE_NAME);
 
@@ -311,7 +396,7 @@ function buildAppMenu(): Menu {
         accelerator: "CtrlOrCmd+E",
         click: () => {
           if (mainWindow && localServer !== null) {
-            window.apiKeysBridge.saveKeys({});
+            openApiKeysDialog();
           }
         },
       },
@@ -644,16 +729,15 @@ function createMainWindow(): void {
 
 if (gotSingleInstanceLock) {
   // Registered before the first window exists, so every web contents (the
-  // main window, child windows, anything else) gets the guards exactly once.
+  // main window, child windows, the API-keys dialog, anything else) gets the
+  // guards exactly once.
   app.on("web-contents-created", async (_event, contents) => {
-    if (contents.getURL().includes("api-keys-dialog.html")) {
-      // IPC handlers are registered here for the modal: main calls
-      // window.apiKeysBridge.* directly via context bridge, so the UI stays in sync.
-    }
     attachNavigationGuards(contents);
   });
 
   app.whenReady().then(async () => {
+    registerDownloadGuard();
+
     if (resolvedTargetUrl && isLocalModeUrl(resolvedTargetUrl)) {
       try {
         const decrypt = safeStorage.isEncryptionAvailable()
@@ -699,18 +783,32 @@ if (gotSingleInstanceLock) {
             request,
             activeServer.socketPath,
             activeServer.sessionToken
-          );
+          ).catch(() => new Response("Bad Gateway", { status: 502 }));
         });
       } catch (err) {
         console.error("Failed to start local server:", err);
         registerAppearanceIpcHandlers();
     createMainWindow();
+        // A database last opened by a newer build is refused by the local
+        // server (schema-downgrade guard); tell the user to upgrade rather
+        // than to check permissions.
+        const downgrade = parseSchemaDowngradeStartupError(
+          err instanceof Error ? err.message : String(err)
+        );
         if (mainWindow && !mainWindow.isDestroyed()) {
-          renderFatalErrorCard(
-            mainWindow,
-            "Local Database Startup Error",
-            "Could not initialize the local Title IX database or runtime socket. Verify permissions on $XDG_DATA_HOME/titleix-policy-tracker and $XDG_RUNTIME_DIR."
-          );
+          if (downgrade) {
+            renderFatalErrorCard(
+              mainWindow,
+              "Please Update the Desktop App",
+              describeSchemaDowngrade(downgrade)
+            );
+          } else {
+            renderFatalErrorCard(
+              mainWindow,
+              "Local Database Startup Error",
+              "Could not initialize the local Title IX database or runtime socket. Verify permissions on $XDG_DATA_HOME/titleix-policy-tracker and $XDG_RUNTIME_DIR."
+            );
+          }
         }
         return;
       }
