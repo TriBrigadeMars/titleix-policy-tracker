@@ -17,7 +17,7 @@ import { mapSentinel } from "../ethics";
 import { parseGeoManifest } from "../manifest";
 import type { SafeFetchOptions } from "@/lib/net/safe-fetch";
 import type { GeoAdapter, GeoAdapterPayload, GeoObservationInput } from "../types";
-import { geoUnitId, lookupState, numOrNull, UnitSet } from "./common";
+import { geoUnitId, lookupState, numOrNull, redactSecret, UnitSet } from "./common";
 import { normalizeTractGeoid, tractUnit } from "./eji";
 
 export const CITY_HEALTH_MANIFEST = parseGeoManifest(manifestJson, "datasets/city-health-dashboard.json");
@@ -139,14 +139,6 @@ export type CityHealthSource =
       fetchOptions?: SafeFetchOptions;
     };
 
-/** Remove a secret from text (URLs, error messages). */
-function redact(text: string, secret: string): string {
-  if (!secret) return text;
-  return text
-    .split(secret).join("[REDACTED]")
-    .split(encodeURIComponent(secret)).join("[REDACTED]");
-}
-
 export function createCityHealthAdapter(options: {
   source: CityHealthSource;
   columns?: Partial<CityHealthColumns>;
@@ -175,7 +167,7 @@ export function createCityHealthAdapter(options: {
       try {
         const dl = await safeFetchDataset(withToken.href, {
           ...source.fetchOptions,
-          allowedHosts: source.fetchOptions?.allowedHosts ?? CITY_HEALTH_HOSTS,
+          allowedHosts: CITY_HEALTH_HOSTS,
         });
         const text = dl.text;
         const json = JSON.parse(text) as unknown;
@@ -195,15 +187,16 @@ export function createCityHealthAdapter(options: {
         }
         return {
           ...parseCityHealthRecords(parsed, columns),
-          release: { contentSha256: sha256Hex(text), sourceUrl: redact(clean.href, token) },
+          release: { contentSha256: sha256Hex(text), sourceUrl: redactSecret(clean.href, token) },
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        if (!msg.includes(token) && !msg.includes(encodeURIComponent(token))) {
+        const redacted = redactSecret(msg, token);
+        if (redacted === msg) {
           if (err instanceof Error) throw err;
           throw new Error(msg);
         }
-        throw new Error(`City Health Dashboard request failed: ${redact(msg, token)}`);
+        throw new Error(`City Health Dashboard request failed: ${redacted}`);
       }
     },
   };

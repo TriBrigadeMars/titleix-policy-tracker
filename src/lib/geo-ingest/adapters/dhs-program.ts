@@ -18,6 +18,7 @@ import { sha256Hex } from "../bulk";
 import { parseGeoManifest } from "../manifest";
 import type { SafeFetchOptions } from "@/lib/net/safe-fetch";
 import type { GeoAdapter, GeoAdapterPayload } from "../types";
+import { readTotalPages } from "./common";
 import { assertAllowedHttpsUrl, cell, strictYear, type SafeRow } from "./eeoc-charges";
 import {
   CountryPrevalenceCollector,
@@ -160,13 +161,6 @@ export interface DhsAdapterOptions extends DhsParseOptions {
 
 const DHS_RECORD_KEYS = ["Data", "data"] as const;
 
-function readTotalPages(json: unknown): number | null {
-  if (json === null || typeof json !== "object" || Array.isArray(json)) return null;
-  if (!Object.hasOwn(json, "TotalPages")) return null;
-  const n = (json as Record<string, unknown>).TotalPages;
-  return typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : null;
-}
-
 export function createDhsProgramAdapter(options: DhsAdapterOptions): GeoAdapter {
   return {
     manifest: DHS_PROGRAM_MANIFEST,
@@ -201,7 +195,7 @@ export function createDhsProgramAdapter(options: DhsAdapterOptions): GeoAdapter 
         const batch = extractRecordArray(json, DHS_RECORD_KEYS, "DHS");
         hashes.push(dl.contentSha256);
         rows.push(...safeNestedRows(batch, "DHS"));
-        const total = readTotalPages(json);
+        const total = readTotalPages(json, "TotalPages");
         if (batch.length === 0 || (total !== null && page >= total) || (total === null && batch.length < pageSize)) break;
         if (page === maxPages) warnings.push(`DHS paging stopped at the ${maxPages}-page cap; results may be incomplete`);
       }

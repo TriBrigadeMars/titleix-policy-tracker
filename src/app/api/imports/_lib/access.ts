@@ -14,10 +14,16 @@
  */
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
+import {
+  internalErrorResponse,
+  notFoundResponse,
+  safeFetchErrorResponse,
+} from "@/lib/api-helpers";
 import type { SessionUser } from "@/lib/auth-guards";
 import { getFeatureConfig } from "@/lib/feature-config";
 import { hasRole } from "@/lib/roles";
-import { isSafeFetchError } from "@/lib/net/safe-fetch";
+
+export { internalErrorResponse, safeFetchErrorResponse as upstreamErrorResponse };
 
 export type DatasetVisibility = "PRIVATE" | "INTERNAL" | "PUBLIC";
 export const DATASET_VISIBILITIES = ["PRIVATE", "INTERNAL", "PUBLIC"] as const;
@@ -128,7 +134,7 @@ export function canCreateInternal(user: SessionUser): boolean {
 }
 
 export function notFound(what = "Dataset"): NextResponse {
-  return NextResponse.json({ error: `${what} not found` }, { status: 404 });
+  return notFoundResponse(what);
 }
 
 /**
@@ -144,37 +150,12 @@ export async function importsDisabledResponse(): Promise<NextResponse | null> {
   return null;
 }
 
-/**
- * Log the real error server-side and answer with a generic 500 that cannot leak
- * Prisma driver messages, SQL fragments, or blob-store filesystem paths.
- */
-export function internalErrorResponse(scope: string, error: unknown): NextResponse {
-  console.error(`[${scope}]`, error);
-  return NextResponse.json({ error: "Something went wrong on the server." }, { status: 500 });
-}
-
 /** Concurrent delete / missing row: never surface the Prisma driver message. */
 export function prismaNotFoundResponse(error: unknown): NextResponse | null {
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
     return notFound();
   }
   return null;
-}
-
-/** Map safe-fetch failures (URL fetch mode) to client-safe responses. */
-export function upstreamErrorResponse(error: unknown): NextResponse | null {
-  if (!isSafeFetchError(error)) return null;
-  const status =
-    error.code === "HOST_NOT_ALLOWED" || error.code === "PRIVATE_IP_BLOCKED"
-      ? 403
-      : error.code === "INVALID_URL"
-        ? 400
-        : error.code === "RESPONSE_TOO_LARGE"
-          ? 413
-          : error.code === "TIMEOUT"
-            ? 504
-            : 502;
-  return NextResponse.json({ error: error.message, code: error.code }, { status });
 }
 
 /** URL-safe, collision-resistant slug derived from a dataset name. */

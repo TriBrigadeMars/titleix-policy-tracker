@@ -447,12 +447,17 @@ export function serializeView(state: ViewState, opts: { tagCatalog?: readonly st
   if (layerId) parts.push(`l=${customLayerValue(layerId)}`);
 
   const query = parts.join("&");
-  if (query.length > MAX_VIEW_QUERY_LENGTH) {
+  // Measure the URLSearchParams-encoded length too (commas expand to `%2C`),
+  // matching `parseView`'s `rawQueryLength` check so a serialized link never
+  // exceeds the cap and silently resets filters on reload.
+  const queryLen = Math.max(query.length, new URLSearchParams(query).toString().length);
+  if (queryLen > MAX_VIEW_QUERY_LENGTH) {
     // Keep `j` alone — unless even `j` breaks the cap (only possible for a
     // hand-built state; `parseView` caps `j` at 8 codes of 64 chars). Emitting
     // an over-cap URL would just get mangled by `parseView` on the next load,
     // so fall back to the bare default instead.
-    return j.length <= MAX_VIEW_QUERY_LENGTH ? j : "";
+    const jLen = Math.max(j.length, new URLSearchParams(j).toString().length);
+    return jLen <= MAX_VIEW_QUERY_LENGTH ? j : "";
   }
   return query;
 }

@@ -9,12 +9,18 @@
  * create PRIVATE ones. Only the owner or an ADMIN may modify/delete.
  */
 import { NextResponse } from "next/server";
+import {
+  internalErrorResponse,
+  notFoundResponse,
+  safeFetchErrorResponse,
+} from "@/lib/api-helpers";
 import type { SessionUser } from "@/lib/auth-guards";
 import { getFeatureConfig } from "@/lib/feature-config";
 import { hasRole } from "@/lib/roles";
-import { isSafeFetchError } from "@/lib/net/safe-fetch";
 import { isQuotaExceededError } from "@/lib/vault/quota";
 import { isFetcherError } from "@/lib/vault/fetchers/types";
+
+export { internalErrorResponse };
 
 export type Visibility = "PRIVATE" | "INTERNAL" | "PUBLIC";
 export const VISIBILITIES: readonly Visibility[] = ["PRIVATE", "INTERNAL", "PUBLIC"];
@@ -66,7 +72,7 @@ export function readableWhere(user: SessionUser) {
 }
 
 export function notFound(what = "Document") {
-  return NextResponse.json({ error: `${what} not found` }, { status: 404 });
+  return notFoundResponse(what);
 }
 
 /**
@@ -82,33 +88,13 @@ export async function libraryDisabledResponse(): Promise<NextResponse | null> {
   return null;
 }
 
-/**
- * Log the real error server-side and answer with a generic 500 that cannot
- * leak Prisma driver messages or blob-store filesystem paths.
- */
-export function internalErrorResponse(scope: string, error: unknown): NextResponse {
-  console.error(`[${scope}]`, error);
-  return NextResponse.json({ error: "Something went wrong on the server." }, { status: 500 });
-}
-
 /** Map fetch/quota/fetcher failures to client-safe responses. */
 export function upstreamErrorResponse(error: unknown): NextResponse | null {
   if (isQuotaExceededError(error)) {
     return NextResponse.json({ error: error.message, code: "QUOTA_EXCEEDED" }, { status: 429 });
   }
-  if (isSafeFetchError(error)) {
-    const status =
-      error.code === "HOST_NOT_ALLOWED" || error.code === "PRIVATE_IP_BLOCKED"
-        ? 403
-        : error.code === "INVALID_URL"
-          ? 400
-          : error.code === "RESPONSE_TOO_LARGE"
-            ? 413
-            : error.code === "TIMEOUT"
-              ? 504
-              : 502;
-    return NextResponse.json({ error: error.message, code: error.code }, { status });
-  }
+  const fetchResponse = safeFetchErrorResponse(error);
+  if (fetchResponse) return fetchResponse;
   if (isFetcherError(error)) {
     return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
   }

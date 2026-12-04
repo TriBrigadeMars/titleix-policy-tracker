@@ -18,7 +18,7 @@ import { mapSentinel } from "../ethics";
 import { parseGeoManifest } from "../manifest";
 import type { SafeFetchOptions } from "@/lib/net/safe-fetch";
 import type { GeoAdapter, GeoAdapterPayload, GeoObservationInput } from "../types";
-import { lookupState, numOrNull, UnitSet } from "./common";
+import { lookupState, numOrNull, resolveMaxPages, str, UnitSet, yearOf } from "./common";
 
 export const CDC_DHDS_MANIFEST = parseGeoManifest(manifestJson, "datasets/cdc-dhds.json");
 
@@ -62,18 +62,6 @@ export interface DhdsParseOptions {
   fields?: Partial<DhdsFields>;
   /** Keep only this survey year; default: the latest year present. */
   year?: number;
-}
-
-function str(v: unknown): string {
-  return v === null || v === undefined ? "" : String(v).trim();
-}
-
-/** Strict year parse: blank or non-integer text is NaN, never 0. */
-function yearOf(v: unknown): number {
-  const s = str(v);
-  if (s === "") return Number.NaN;
-  const n = Number(s);
-  return Number.isInteger(n) ? n : Number.NaN;
 }
 
 function isTotalLabel(value: string): boolean {
@@ -223,12 +211,6 @@ function resolveSocrataBase(src: Extract<CdcDhdsSource, { kind: "socrata" }>): s
   return base;
 }
 
-function resolveMaxPages(raw: number | undefined): number {
-  const n = raw ?? CDC_DHDS_DEFAULT_MAX_PAGES;
-  if (!Number.isFinite(n) || n < 1) return CDC_DHDS_DEFAULT_MAX_PAGES;
-  return Math.min(Math.floor(n), CDC_DHDS_DEFAULT_MAX_PAGES);
-}
-
 /** Explicit host allowlist: the adapter never fetches anywhere else. */
 function assertAllowedHost(raw: string): void {
   const url = new URL(raw);
@@ -244,7 +226,7 @@ async function fetchSocrataRows(
 ): Promise<{ rows: DhdsRow[]; sha: string; url: string }> {
   const base = resolveSocrataBase(src);
   const pageSize = src.pageSize ?? 50_000;
-  const maxPages = resolveMaxPages(src.maxPages);
+  const maxPages = resolveMaxPages(src.maxPages, CDC_DHDS_DEFAULT_MAX_PAGES);
   const rows: DhdsRow[] = [];
   const hashes: string[] = [];
   for (let page = 0; page < maxPages; page++) {

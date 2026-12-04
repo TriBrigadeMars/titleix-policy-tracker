@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import { badRequest, clampInt } from "@/lib/api-helpers";
 import { requireUser, type SessionUser } from "@/lib/auth-guards";
 import { prisma } from "@/lib/db";
 import { hasRole } from "@/lib/roles";
@@ -41,12 +42,6 @@ const ACCEPTED_MIME = new Set([
   "text/csv",
   "text/plain",
 ]);
-
-function clampInt(raw: string | null, fallback: number, min: number, max: number): number {
-  const n = Number.parseInt(raw ?? "", 10);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, n));
-}
 
 /**
  * GET /api/documents — signed-in users list (or full-text search with `?q=`)
@@ -164,10 +159,6 @@ const createSchema = z.discriminatedUnion("mode", [
 ]);
 
 type CreateBody = z.infer<typeof createSchema>;
-
-function badRequest(error: string, status = 400) {
-  return NextResponse.json({ error }, { status });
-}
 
 async function readBody(
   request: Request

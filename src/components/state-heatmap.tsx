@@ -599,7 +599,12 @@ function DrilldownPanel({
               No {DRILLDOWN_SCALE_LABELS[scale].toLowerCase()} are loaded for this state yet.
             </p>
           ) : (
-            <MapLibreDrilldown drilldown={data.data} selectedCode={unitCode} onSelect={setUnitCode} />
+            <MapLibreDrilldown
+              key={`${stateCode}:${scale}`}
+              drilldown={data.data}
+              selectedCode={unitCode}
+              onSelect={setUnitCode}
+            />
           )}
         </>
       )}

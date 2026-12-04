@@ -3,6 +3,7 @@ import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 
+import { badRequest } from "@/lib/api-helpers";
 import { requireUser, type SessionUser } from "@/lib/auth-guards";
 import { prisma } from "@/lib/db";
 import { getBlobStore } from "@/lib/vault/blob-store";
@@ -57,10 +58,6 @@ interface UploadBody {
   description?: string;
   visibility?: DatasetVisibility;
   datasetId?: string;
-}
-
-function badRequest(error: string, status = 400) {
-  return NextResponse.json({ error }, { status });
 }
 
 /** How many fresh random suffixes to try when a generated slug collides. */

@@ -16,10 +16,12 @@ import type {
   GeoCrosswalkInput,
   GeoObservationInput,
 } from "../types";
-import { geoUnitId, lookupState, numOrNull, UnitSet } from "./common";
+import { geoUnitId, lookupState, numOrNull, resolveMaxPages, str, UnitSet, yearOf } from "./common";
 
 export const YRBSS_MANIFEST = parseGeoManifest(manifestJson, "datasets/yrbss.json");
 export const YRBSS_SOCRATA_URL = "https://data.cdc.gov/resource/q6p7-56au.json";
+export const YRBSS_ALLOWED_HOSTS: readonly string[] = ["data.cdc.gov"];
+const YRBSS_DEFAULT_MAX_PAGES = 20;
 
 export type SocrataRow = Record<string, unknown>;
 
@@ -60,18 +62,6 @@ export interface YrbssParseOptions {
   districtLeaids?: Readonly<Record<string, YrbssDistrict>>;
   /** Keep only this survey year; default: the latest year present. */
   year?: number;
-}
-
-function str(v: unknown): string {
-  return v === null || v === undefined ? "" : String(v).trim();
-}
-
-/** Strict survey-year parse: blank or non-integer text is NaN, never 0. */
-function yearOf(v: unknown): number {
-  const s = str(v);
-  if (s === "") return Number.NaN;
-  const n = Number(s);
-  return Number.isInteger(n) ? n : Number.NaN;
 }
 
 export function parseYrbssRows(
@@ -178,7 +168,7 @@ async function fetchSocrataRows(
 ): Promise<{ rows: SocrataRow[]; sha: string; url: string }> {
   const base = src.url ?? YRBSS_SOCRATA_URL;
   const pageSize = src.pageSize ?? 50_000;
-  const maxPages = src.maxPages ?? 20;
+  const maxPages = resolveMaxPages(src.maxPages, YRBSS_DEFAULT_MAX_PAGES);
   const rows: SocrataRow[] = [];
   const hashes: string[] = [];
   for (let page = 0; page < maxPages; page++) {
@@ -188,6 +178,7 @@ async function fetchSocrataRows(
     url.searchParams.set("$order", ":id");
     const dl = await safeFetchDataset(url.href, {
       ...src.fetchOptions,
+      allowedHosts: YRBSS_ALLOWED_HOSTS,
       headers: {
         Accept: "application/json",
         ...(src.appToken ? { "X-App-Token": src.appToken } : {}),

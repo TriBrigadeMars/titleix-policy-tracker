@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
+import { badRequest } from "@/lib/api-helpers";
 import { getFeatureConfig } from "@/lib/feature-config";
 import { isValidLayerName, parseTileCoord, readTile } from "@/lib/geo/pmtiles-fs";
 
@@ -13,10 +14,6 @@ interface Params {
   z: string;
   x: string;
   y: string;
-}
-
-function badRequest(message: string): NextResponse {
-  return NextResponse.json({ error: message }, { status: 400 });
 }
 
 /** Strong validator for one tile's exact bytes (quoted, per RFC 9110). */

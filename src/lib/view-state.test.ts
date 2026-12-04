@@ -546,4 +546,14 @@ describe("custom overlay layer (l=user:<id>)", () => {
     expect(serializeView({ ...defaultViewState(), l: "user:../x" })).toBe("");
     expect(customLayerValue("abc")).toBe("user:abc");
   });
+
+  it("accounts for %2C expansion so serialized links near MAX_VIEW_QUERY_LENGTH round-trip", () => {
+    // 32 tags of length 60 → literal query < 2000, but URLSearchParams (%2C) > 2000.
+    const longTags = Array.from({ length: 32 }, (_, i) => `t${String(i).padStart(2, "0")}-${"a".repeat(56)}`);
+    const query = serializeView(view({ j: ["US", "CA"], t: longTags }));
+    expect(new URLSearchParams(query).toString().length).toBeLessThanOrEqual(MAX_VIEW_QUERY_LENGTH);
+    const reparsed = parseView(new URLSearchParams(query));
+    expect(reparsed.dropped).toEqual([]);
+    expect(reparsed.state.j).toEqual(["US", "CA"]);
+  });
 });

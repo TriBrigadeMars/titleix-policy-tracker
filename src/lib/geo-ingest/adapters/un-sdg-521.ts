@@ -36,6 +36,7 @@ import {
   type GeoUnitInput,
   type SuppressionReason,
 } from "../types";
+import { readTotalPages } from "./common";
 import {
   assertAllowedHttpsUrl,
   cell,
@@ -839,13 +840,6 @@ export interface UnSdgAdapterOptions extends UnSdgParseOptions {
 
 const UN_SDG_RECORD_KEYS = ["data", "Data"] as const;
 
-function readTotalPages(json: unknown): number | null {
-  if (json === null || typeof json !== "object" || Array.isArray(json)) return null;
-  if (!Object.hasOwn(json, "totalPages")) return null;
-  const n = (json as Record<string, unknown>).totalPages;
-  return typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : null;
-}
-
 export function createUnSdg521Adapter(options: UnSdgAdapterOptions): GeoAdapter {
   return {
     manifest: UN_SDG_521_MANIFEST,
@@ -880,7 +874,7 @@ export function createUnSdg521Adapter(options: UnSdgAdapterOptions): GeoAdapter 
         hashes.push(dl.contentSha256);
         if (page === 1) finalUrl = dl.finalUrl;
         rows.push(...safeNestedRows(batch, "UN SDG"));
-        const total = readTotalPages(json);
+        const total = readTotalPages(json, "totalPages");
         if (batch.length === 0 || (total !== null && page >= total) || (total === null && batch.length < pageSize)) break;
         if (page === maxPages) warnings.push(`UN SDG paging stopped at the ${maxPages}-page cap; results may be incomplete`);
       }

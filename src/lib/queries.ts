@@ -780,9 +780,9 @@ export function instrumentTriageWhere(input: {
   }
 
   if (input.relevance !== "all") {
-    const legacy = triageWhere(input.relevance).triageStatus;
-    if (typeof legacy === "string") {
-      where.AND = [pillarScopeWhere({ pillarIds, statuses: [legacy] })];
+    const status = triageWhere(input.relevance).triageStatus;
+    if (typeof status === "string") {
+      where.AND = [pillarScopeWhere({ pillarIds, statuses: [status] })];
     }
   } else {
     // "All" means every row in this pillar's queue, never other pillars' rows.

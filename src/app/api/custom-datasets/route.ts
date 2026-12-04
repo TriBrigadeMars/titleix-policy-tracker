@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { clampInt } from "@/lib/api-helpers";
 import { requireUser } from "@/lib/auth-guards";
 import { prisma } from "@/lib/db";
 import {
@@ -12,12 +13,6 @@ import {
 export const dynamic = "force-dynamic";
 
 const MAX_LIMIT = 100;
-
-function clampInt(raw: string | null, fallback: number, min: number, max: number): number {
-  const parsed = Number.parseInt(raw ?? "", 10);
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.min(max, Math.max(min, parsed));
-}
 
 /**
  * GET /api/custom-datasets — datasets the caller may read.

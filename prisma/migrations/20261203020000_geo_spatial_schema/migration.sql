@@ -214,4 +214,3 @@ ALTER TABLE "policy_codings" ADD CONSTRAINT "policy_codings_pillar_id_fkey" FORE
 
 -- AddForeignKey
 ALTER TABLE "policy_codings" ADD CONSTRAINT "policy_codings_coded_by_id_fkey" FOREIGN KEY ("coded_by_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;
-

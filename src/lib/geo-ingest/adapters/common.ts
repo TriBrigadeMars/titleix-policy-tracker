@@ -154,3 +154,46 @@ export function metricColumns(
     .filter((m): m is { code: string; sourceColumn: string } => m.sourceColumn !== null)
     .map((m) => ({ code: m.code, column: m.sourceColumn }));
 }
+
+/** Trim any cell value to string; null/undefined become empty string. */
+export function str(v: unknown): string {
+  return v === null || v === undefined ? "" : String(v).trim();
+}
+
+/** Strict survey-year parse: blank or non-integer text is NaN, never 0. */
+export function yearOf(v: unknown): number {
+  const s = str(v);
+  if (s === "") return Number.NaN;
+  const n = Number(s);
+  return Number.isInteger(n) ? n : Number.NaN;
+}
+
+/** Clamp a caller-supplied pagination cap into `[1, defaultMax]`. */
+export function resolveMaxPages(raw: number | undefined, defaultMax: number): number {
+  const n = raw ?? defaultMax;
+  if (!Number.isFinite(n) || n < 1) return defaultMax;
+  return Math.min(Math.floor(n), defaultMax);
+}
+
+/** Remove a secret from text (URLs, error messages), including URL-encoded forms. */
+export function redactSecret(text: string, secret: string): string {
+  if (!secret) return text;
+  const variants = new Set([
+    secret,
+    encodeURIComponent(secret),
+    encodeURIComponent(secret).replace(/%20/g, "+"),
+  ]);
+  let out = text;
+  for (const variant of variants) {
+    if (variant) out = out.split(variant).join("[REDACTED]");
+  }
+  return out;
+}
+
+/** Read a non-negative integer page-count property from a JSON object envelope. */
+export function readTotalPages(json: unknown, key: string): number | null {
+  if (json === null || typeof json !== "object" || Array.isArray(json)) return null;
+  if (!Object.hasOwn(json, key)) return null;
+  const n = (json as Record<string, unknown>)[key];
+  return typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : null;
+}

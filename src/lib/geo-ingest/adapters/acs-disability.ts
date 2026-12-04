@@ -24,7 +24,7 @@ import type {
   GeoObservationInput,
   SuppressionReason,
 } from "../types";
-import { geoUnitId, lookupState, UnitSet } from "./common";
+import { geoUnitId, lookupState, redactSecret, UnitSet } from "./common";
 
 export const ACS_MANIFEST = parseGeoManifest(manifestJson, "datasets/acs-disability.json");
 
@@ -384,17 +384,6 @@ export type AcsDisabilitySource =
     }
   | { kind: "fixtures"; fixtures: readonly AcsFixture[] };
 
-/** Remove a secret from text (URLs, error messages), including encoded forms. */
-function redact(text: string, secret: string): string {
-  if (!secret) return text;
-  const variants = new Set([secret, encodeURIComponent(secret), encodeURIComponent(secret).replace(/%20/g, "+")]);
-  let out = text;
-  for (const variant of variants) {
-    if (variant) out = out.split(variant).join("[REDACTED]");
-  }
-  return out;
-}
-
 function errorText(err: unknown): string {
   const parts: string[] = [];
   if (err instanceof Error) {
@@ -437,7 +426,7 @@ async function fetchAcsMatrix(
     return {
       matrix: matrixFromText(text),
       sha: dl.contentSha256,
-      cleanUrl: redact(cleanUrl, key),
+      cleanUrl: redactSecret(cleanUrl, key),
       vintage: request.vintage,
     };
   } catch (err) {
@@ -447,7 +436,7 @@ async function fetchAcsMatrix(
     }
     // Always wrap: SafeFetchError.url can carry the keyed request even when
     // `message` does not, and URLSearchParams may encode the key.
-    throw new Error(`Census ACS request failed: ${redact(errorText(err), key)}`);
+    throw new Error(`Census ACS request failed: ${redactSecret(errorText(err), key)}`);
   }
 }
 

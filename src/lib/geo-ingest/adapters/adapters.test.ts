@@ -132,6 +132,35 @@ describe("YRBSS adapter", () => {
     expect(p.observations.map((o) => o.geoUnitId).sort()).toEqual(["STATE:06", "STATE:36", "STATE:48"]);
     expect(p.release?.contentSha256).toMatch(/^[0-9a-f]{64}$/);
   });
+
+  it("pins Socrata requests to data.cdc.gov and clamps non-finite maxPages", async () => {
+    const transport = routeTransport({});
+    const offHost = createYrbssAdapter({
+      source: {
+        kind: "socrata",
+        url: "https://evil.example/resource/q6p7-56au.json",
+        fetchOptions: { allowedHosts: ["evil.example"], lookup: publicLookup, transport },
+      },
+    });
+    await expect(offHost.load(ctx(offHost as never))).rejects.toThrow();
+    expect(transport.requests).toHaveLength(0);
+
+    const page0 = `${YRBSS_SOCRATA_URL}?%24limit=2&%24offset=0&%24order=%3Aid`;
+    const clampedTransport = routeTransport({
+      [page0]: { body: JSON.stringify([row({})]) },
+    });
+    const clamped = createYrbssAdapter({
+      source: {
+        kind: "socrata",
+        pageSize: 2,
+        maxPages: Number.NaN,
+        fetchOptions: { lookup: publicLookup, transport: clampedTransport },
+      },
+    });
+    const payload = await clamped.load(ctx(clamped as never));
+    expect(clampedTransport.requests).toHaveLength(1);
+    expect(payload.observations).toHaveLength(1);
+  });
 });
 
 describe("SVI adapter", () => {

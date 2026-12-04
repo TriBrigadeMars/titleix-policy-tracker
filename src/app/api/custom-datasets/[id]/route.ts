@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import { clampInt } from "@/lib/api-helpers";
 import { requireUser } from "@/lib/auth-guards";
 import { prisma } from "@/lib/db";
 import { formatIssues } from "@/lib/validation";
@@ -22,12 +23,6 @@ interface RouteContext {
 }
 
 const MAX_ROWS = 5_000;
-
-function clampInt(raw: string | null, fallback: number, min: number, max: number): number {
-  const parsed = Number.parseInt(raw ?? "", 10);
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.min(max, Math.max(min, parsed));
-}
 
 /**
  * GET /api/custom-datasets/[id] — metadata, field catalog, and the rows of the
